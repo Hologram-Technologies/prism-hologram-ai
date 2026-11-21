@@ -156,6 +156,16 @@ So step 1 removes 24 s of the 34 s that followed the last byte. On this link tha
 
 The 9.8 s left are: the importer's end, the whole-file BLAKE3 and decision 28 (1.7 s to ready); then whatever layers the prefill had not caught up with, the final norm, and the head on the module. The prefill runs on the module (CPU) while the file arrives. WebGPU takes the products only after the first token, because a model read before its last layer cannot yet hand WebGPU its products one layer at a time. That needs an engine export, and the engine has about 34 KB of room for it under EN-26's ceiling (2,062,257 of 2,097,152 bytes) since #132. It is the next step for step 1.
 
+#142 builds it (EN-113, GP-71). `decode_slices_of` hands WebGPU each layer's seven products as that layer arrives. The streamed engine opens WebGPU with the first layer and the head, so the prefill and the first token's head run on WebGPU while the file arrives. Measured on 2026-11-21, cold, the same way as above (Qwen3-0.6B q4f16, isolated, "Hello, how are you?", served locally with the kernel package #142's CI built):
+
+| | Today's page | #133 (layers on the CPU) | #142 (layers on WebGPU) |
+| --- | --- | --- | --- |
+| Last byte downloaded, from the click | 418.4 s | 309.5 s | 648.1 s |
+| **First token after the last byte** | **33.8 s** | **9.8 s** | **2.7 s** |
+| The 32 tokens | the reference | the same ids | the same ids |
+
+The link was slow for #142's run, which is why its download took 648 s; the time after the last byte does not depend on it. Of the 2.7 s, 2.2 s is the import's end, the whole-file BLAKE3 and decision 28 before the page is ready; the last layer and the head on WebGPU take the other 0.5 s.
+
 Three bugs were found only by this measurement and are fixed in #133:
 - the page counted Qwen3's final norm, named under `layers.28`, as a layer. Layers now come from the module's `onnx_layers`, which reads the graph's nodes;
 - a prompt sent in the same moment as Load was dropped, because Send was still disabled;
