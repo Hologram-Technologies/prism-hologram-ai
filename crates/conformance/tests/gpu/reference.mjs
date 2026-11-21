@@ -90,7 +90,7 @@ export function packMatMulNBits(codes, scales, n, k, scaleType) {
 // no biases, and a norm on each query and key head.
 export function tinyQwen2(seed = 1, layout = "q4", scaleType = "f32", embedding = "q4", shape = {}) {
   const random = generator(seed);
-  const dims = { d: 128, n_heads: 4, n_kv_heads: 2, hd: 32, ff: 256, vocab: 320, n_layers: 2, rope_base: 10000, eps: 1e-6 };
+  const dims = { d: 128, n_heads: 4, n_kv_heads: 2, hd: 32, ff: 256, vocab: 320, n_layers: 2, rope_base: 10000, eps: 1e-6, ...shape.dims };
   if (shape.llama3) dims.llama3 = shape.llama3;
   const tensors = new Map();
   const matrix = (name, n, k) => {
