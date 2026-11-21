@@ -115,6 +115,14 @@ const encoderExpected = JSON.parse(await readFile(new URL("./encoder-expected.js
 // GP-24: another model's kept file, named by its BLAKE3.
 const foreign = { size: 300000 };
 foreign.name = blake3Hex(new Uint8Array(foreign.size).fill(7));
+const GP33_PROMPTS = ["hi", "What is two plus two?", "Name three colours."];
+// GP-33: the same files with config.json and generation_config.json naming no
+// stop id, and a tokenizer that has none, so a turn stops only at its budget.
+function endless(files) {
+  const config = JSON.parse(files.get("config.json"));
+  delete config.eos_token_id;
+  return new Map([...files, ["config.json", Buffer.from(JSON.stringify(config))], ["generation_config.json", Buffer.from("{}")]]);
+}
 const flippedGraph = Buffer.from(onnx.files.get(onnx.path));
 flippedGraph[Math.floor(flippedGraph.length * 0.6)] ^= 0x01;
 const onnxVariants = {
@@ -153,6 +161,8 @@ const onnxVariants = {
   again: { files: onnx.files },
   // GP-57: every tensor in a data file beside the graph, none in the graph.
   external: { files: onnx.external, uorFiles: onnx.external },
+  // GP-33: the export with no stop id named, so every turn runs to its budget.
+  endless: { files: endless(onnx.files) },
 };
 
 // GP-30: with `down` set the server answers nothing at all, as with the
@@ -598,6 +608,44 @@ try {
       return { isolated: globalThis.crossOriginIsolated, ...runs, checked };
     }, { repo: onnx.repo });
     results.onnx.gpu = { ...run, errors };
+    await context.close();
+  }
+
+  // GP-33: CPU = GPU over 256 tokens of three prompts. On an isolated page,
+  // each prompt runs to its budget of 256 on WebGPU and on the CPU, and the
+  // tokens, the receipts' output labels and the last layer's residual at the
+  // last position are compared.
+  {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(String(e.message)));
+    page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+    await page.goto(`${origin}/app/`);
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    await page.reload();
+    const run = await page.evaluate(async ({ repo, prompts, layer }) => {
+      const { pipeline } = await import("./engine/pipeline.mjs");
+      const { checklist } = await import("./engine/loader.mjs");
+      const devices = {};
+      for (const device of ["webgpu", "cpu"]) {
+        try {
+          const generate = await pipeline("text-generation", repo, { index: "/onnx/endless/index", checks: checklist(), device });
+          const turns = [];
+          for (const text of prompts) {
+            const out = await generate(text, { max_new_tokens: 256 });
+            const at = { layer, position: out.promptIds.length + out.tokens.length - 2, component: "residual" };
+            const probed = await generate.probe(out.receipt, at);
+            turns.push({ tokens: out.tokens, output: out.receipt?.output?.label ?? null, probe: { verdict: probed.verdict, label: probed.label ?? null } });
+          }
+          devices[device] = { phase: "ready", device: generate.device, integer: generate.engine.integer === true, gpu: generate.engine.gpu ?? null, turns };
+        } catch (e) {
+          devices[device] = { phase: "failed", error: String(e.message ?? e) };
+        }
+      }
+      return { isolated: globalThis.crossOriginIsolated, ...devices };
+    }, { repo: onnx.repo, prompts: GP33_PROMPTS, layer: onnx.model.dims.n_layers - 1 });
+    results.onnx.endless = { ...run, errors };
     await context.close();
   }
 
@@ -1201,6 +1249,35 @@ for (const kind of ["bert", "distil"]) {
   if (linked.check?.verdict !== "confirmed" || !/^Confirmed: /.test(linked.verdict ?? "")) fail(`link: a page opened with a receipt did not confirm it (${linked.phase}: ${linked.error ?? linked.check?.verdict}; ${linked.verdict})`);
   if (linked.errors?.length) fail(`link: page errors: ${linked.errors.join(" | ")}`);
   if (run.errors.length) fail(`gpu: page errors: ${run.errors.join(" | ")}`);
+}
+
+// GP-33: the same integers on WebGPU and on the CPU over 256 tokens of each of
+// three prompts: every token, each run's output label (the BLAKE3 of its
+// tokens' bytes) and the last layer's residual at the last position.
+{
+  const run = results.onnx.endless;
+  if (run.isolated !== true) fail("cpu = gpu: the page was not cross-origin isolated");
+  const layers = onnx.model.dims.n_layers;
+  for (const device of ["webgpu", "cpu"]) {
+    const one = run[device];
+    if (one?.phase !== "ready") { fail(`cpu = gpu ${device}: the page did not reach ready (${one?.phase}: ${one?.error})`); continue; }
+    if (one.device !== device || one.integer !== true) fail(`cpu = gpu ${device}: ran on ${one.device} (integer ${one.integer})`);
+    if (device === "webgpu" && (one.gpu?.products !== 7 * layers + 1 || one.gpu?.cpu !== 0)) fail(`cpu = gpu webgpu: WebGPU held ${one.gpu?.products} products and the module ${one.gpu?.cpu}, expected all ${7 * layers + 1}`);
+    one.turns.forEach((t, i) => {
+      if (t.tokens.length !== 256) fail(`cpu = gpu ${device}: prompt ${i} gave ${t.tokens.length} tokens, not 256`);
+      if (t.probe.verdict !== "exact replay" || !/^[0-9a-f]{64}$/.test(t.probe.label ?? "")) fail(`cpu = gpu ${device}: prompt ${i}'s probe was ${t.probe.verdict}`);
+    });
+  }
+  const g = run.webgpu?.turns ?? [], c = run.cpu?.turns ?? [];
+  if (g.length !== GP33_PROMPTS.length || c.length !== GP33_PROMPTS.length) fail(`cpu = gpu: ran ${g.length} and ${c.length} prompts, not ${GP33_PROMPTS.length}`);
+  g.forEach((t, i) => {
+    const d = t.tokens.findIndex((id, k) => id !== c[i]?.tokens[k]);
+    if (d >= 0 || t.tokens.length !== c[i]?.tokens.length) fail(`cpu = gpu: prompt ${i}'s tokens differ from step ${d}: WebGPU ${t.tokens[d]}, the CPU ${c[i]?.tokens[d]}`);
+    if (t.output !== c[i]?.output) fail(`cpu = gpu: prompt ${i}'s output label on WebGPU ${t.output} is not the CPU's ${c[i]?.output}`);
+    if (t.probe.label !== c[i]?.probe.label) fail(`cpu = gpu: prompt ${i}'s last residual on WebGPU ${t.probe.label} is not the CPU's ${c[i]?.probe.label}`);
+  });
+  if (new Set(g.map((t) => t.tokens.join())).size !== g.length) fail("cpu = gpu: two prompts gave the same tokens, so the prompts were not what ran");
+  if (run.errors.length) fail(`cpu = gpu: page errors: ${run.errors.join(" | ")}`);
 }
 
 // GP-21: the files kept in the browser, read back checked as a download is.
