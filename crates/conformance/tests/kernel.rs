@@ -6245,3 +6245,630 @@ fn kernel_kn_87() {
         wrong.join("\n")
     );
 }
+
+/// `KN-85`: RMS norm is defined in LexLean, not Rust: Engine.Stage.RmsNorm::run reads values and weights as signed 64-bit integers in units of 2^-16, takes r, the largest integer with count r^2 at most (the sum of squares plus count epsilon) 2^32, by the digit-by-digit integer root (KN-43), and writes each value times its weight times 2^16 over r, rounded half to even (KN-44), refusing a row whose root is 0; Lean proves run gives two words a value, and evaluates roots and rows that the kernel test replays through crates/exact's integer_root and rms_norm
+#[test]
+fn kernel_kn_85() {
+    assert_proofs_are_gated();
+    let proofs = model("app/src/Proofs/StageRmsNorm.lex.tex");
+    assert!(
+        proofs.contains("\n  name: rms_count,\n"),
+        "rms_count is the stage's guarantee"
+    );
+    let mut wrong = Vec::new();
+    // The roots Lean evaluated, through exact::integer_root.
+    let found = declaration(&proofs, "rms_root_row_0");
+    assert!(
+        found.contains("proof: reflexivity{}") && found.contains("axioms: []"),
+        "rms_root_row_0 must be evaluated by Lean:\n{found}"
+    );
+    let statement = found.split("statement: (").nth(1).expect("a statement");
+    let (asked, expected) = statement.split_once(") = ").expect("an equation");
+    let rust: Vec<u64> = asked
+        .split("Engine.Stage.RmsNorm::integerRoot ")
+        .skip(1)
+        .map(|v| {
+            let v: u128 = v.split(')').next().unwrap_or(v).parse().expect("a value");
+            hologram_ai_exact::integer_root(v) as u64
+        })
+        .collect();
+    let expected = cons_list(expected).0;
+    if rust != expected {
+        wrong.push(format!("rms_root_row_0: crates/exact gives {rust:?}"));
+    }
+    let mut rows = 0;
+    while proofs.contains(&format!("\n  name: rms_row_{rows},\n")) {
+        let found = declaration(&proofs, &format!("rms_row_{rows}"));
+        assert!(
+            found.contains("proof: reflexivity{}") && found.contains("axioms: []"),
+            "rms_row_{rows} must be evaluated by Lean:\n{found}"
+        );
+        let statement = found
+            .split("statement: ((Engine.Stage.RmsNorm::run ")
+            .nth(1)
+            .unwrap_or_else(|| panic!("rms_row_{rows} is not an evaluation of run"));
+        let (values, rest) = cons_list(statement);
+        let (weights, rest) = cons_list(rest.trim_start());
+        let (sizes, rest) = rest
+            .trim_start()
+            .split_once(')')
+            .expect("count and epsilon");
+        let expected = cons_list(rest.trim_start().strip_prefix("= ").expect("an equation")).0;
+        let sizes: Vec<u64> = sizes
+            .split_whitespace()
+            .map(|x| x.parse().expect("a number"))
+            .collect();
+        let signed = |words: &[u64]| -> Vec<i64> {
+            words
+                .chunks(2)
+                .map(|pair| (pair[0] | (pair[1] << 32)) as i64)
+                .collect()
+        };
+        assert_eq!(
+            values.len() as u64,
+            2 * sizes[0],
+            "rms_row_{rows}: two words a value"
+        );
+        let rust: Vec<u64> =
+            hologram_ai_exact::rms_norm(&signed(&values), &signed(&weights), sizes[1])
+                .unwrap_or_default()
+                .into_iter()
+                .flat_map(|y| [(y as u64) & 0xffff_ffff, (y as u64) >> 32])
+                .collect();
+        if rust != expected {
+            wrong.push(format!("rms_row_{rows}: crates/exact gives {rust:?}"));
+        }
+        rows += 1;
+    }
+    assert!(
+        wrong.is_empty(),
+        "crates/exact disagrees with the stage:\n{}",
+        wrong.join("\n")
+    );
+    assert!(rows >= 6, "six rows are evaluated, found {rows}");
+}
+
+/// `KN-61`: Requantising inputs to sixteen bits is defined in LexLean, not Rust: Engine.Stage.Requant::codes gives each binary32 input its 16-bit code under its group of 32's largest power of two that keeps every code within 32767, rounded half to even, and powers gives each group that power; Lean proves every code is a signed 16-bit word and every power a u32 word, and evaluates groups that the kernel test replays through crates/exact's quantise_with at the scheme cpu-decode runs
+#[test]
+fn kernel_kn_61() {
+    use hologram_ai_exact::{Grouping, Scheme, Width};
+    assert_proofs_are_gated();
+    let proofs = model("app/src/Proofs/StageRequant.lex.tex");
+    for name in ["requant_codes_are_signed_16", "requant_power_is_word"] {
+        assert!(
+            proofs.contains(&format!("\n  name: {name},\n")),
+            "{name} is the stage's guarantee"
+        );
+    }
+    // A group's 32 values are written as two lists of 16, joined.
+    let joined = |text: &str| -> (Vec<u64>, String) {
+        let rest = text
+            .strip_prefix("(Engine.Word::joined ")
+            .expect("a joined list");
+        let (mut first, rest) = cons_list(rest);
+        let (second, rest) = cons_list(rest.trim_start());
+        first.extend(second);
+        (
+            first,
+            rest.strip_prefix(')').expect("a closed join").to_string(),
+        )
+    };
+    let row = |name: &str, function: &str| -> (Vec<u64>, Vec<u64>) {
+        let found = declaration(&proofs, name);
+        assert!(
+            found.contains("proof: reflexivity{}") && found.contains("axioms: []"),
+            "{name} must be evaluated by Lean:
+{found}"
+        );
+        let statement = found
+            .split(&format!("statement: ((Engine.Stage.Requant::{function} "))
+            .nth(1)
+            .unwrap_or_else(|| panic!("{name} is not an evaluation of {function}"));
+        let (input, rest) = joined(statement);
+        let rest = rest.trim_start().strip_prefix("1) = ").expect("one group");
+        let expected = if rest.starts_with("(Engine.Word::joined ") {
+            joined(rest).0
+        } else {
+            cons_list(rest).0
+        };
+        (input, expected)
+    };
+    let scheme = Scheme {
+        width: Width::Sixteen,
+        grouping: Grouping::Groups,
+    };
+    let mut groups = 0;
+    while proofs.contains(&format!(
+        "
+  name: requant_codes_row_{groups},
+"
+    )) {
+        let (input, codes) = row(&format!("requant_codes_row_{groups}"), "codes");
+        let (again, powers) = row(&format!("requant_powers_row_{groups}"), "powers");
+        assert_eq!(
+            input, again,
+            "group {groups}: one input for codes and power"
+        );
+        assert_eq!(input.len(), 32, "group {groups}: 32 inputs");
+        let words: Vec<u32> = input.iter().map(|&x| x as u32).collect();
+        let rust = hologram_ai_exact::quantise_with(&words, scheme).expect("finite inputs");
+        let rust_codes: Vec<u64> = rust
+            .codes()
+            .iter()
+            .map(|&c| u64::from(i32::from(c) as u32))
+            .collect();
+        assert_eq!(
+            rust_codes, codes,
+            "requant_codes_row_{groups}: crates/exact disagrees with the stage"
+        );
+        let rust_powers: Vec<u64> = rust
+            .exponents()
+            .iter()
+            .map(|&e| u64::from(e as u32))
+            .collect();
+        assert_eq!(
+            rust_powers, powers,
+            "requant_powers_row_{groups}: crates/exact's exponent disagrees with the stage"
+        );
+        groups += 1;
+    }
+    assert!(groups >= 4, "four groups are evaluated, found {groups}");
+}
+
+/// `KN-88`: Rotating a head's pairs is defined in LexLean, not Rust: Engine.Stage.Rotate::firstsFrom and secondsFrom give pair i of a head, at its frequency's angle (KN-86), as x cos - y sin and y cos + x sin, each summed exactly at 2^-179 and rounded once by KN-62's Binary32::round; Lean proves every output is a word and each half has one output a pair, and evaluates heads that the kernel test replays through cpu-decode's rotate arithmetic on crates/exact's rope_angle, cosine_turn, sine_turn and round_to_binary32
+#[test]
+fn kernel_kn_88() {
+    use hologram_ai_exact::{Dyadic, Row};
+    assert_proofs_are_gated();
+    let proofs = model("app/src/Proofs/StageRotate.lex.tex");
+    for name in [
+        "rotate_first_is_word",
+        "rotate_second_is_word",
+        "rotate_firsts_count",
+        "rotate_seconds_count",
+    ] {
+        assert!(
+            proofs.contains(&format!("\n  name: {name},\n")),
+            "{name} is the stage's guarantee"
+        );
+    }
+    // The decoder's rotation, whose arithmetic the replay below repeats: a
+    // change to it fails here before the rows are compared.
+    let decoder = std::fs::read_to_string(root().join("crates/cpu-decode/src/lib.rs"))
+        .expect("cpu-decode's source");
+    for line in [
+        "let angle = exact::rope_angle(position, f);",
+        "i128::from(exact::cosine_turn(angle)),",
+        "i128::from(exact::sine_turn(angle)),",
+        "add_to(&mut first, x.mantissa * c, x.exponent - 30);",
+        "add_to(&mut first, -(y.mantissa * s), y.exponent - 30);",
+        "add_to(&mut second, y.mantissa * c, y.exponent - 30);",
+        "add_to(&mut second, x.mantissa * s, x.exponent - 30);",
+        "head[i] = exact::round_to_binary32(&first);",
+        "head[i + half_width] = exact::round_to_binary32(&second);",
+    ] {
+        assert!(
+            decoder.contains(line),
+            "cpu-decode's rotate changed: {line}"
+        );
+    }
+    let add = |row: &mut Row, product: i128, exponent: i32| {
+        row.add_scaled(product.unsigned_abs(), exponent, product < 0);
+    };
+    let rotate = |head: &[u32], frequencies: &[u64], position: u32| -> Vec<u32> {
+        let half = head.len() / 2;
+        let mut out = head.to_vec();
+        for (i, &f) in frequencies.iter().enumerate().take(half) {
+            let angle = hologram_ai_exact::rope_angle(position, f);
+            let c = i128::from(hologram_ai_exact::cosine_turn(angle));
+            let s = i128::from(hologram_ai_exact::sine_turn(angle));
+            let x = Dyadic::from_binary32(head[i]).expect("finite");
+            let y = Dyadic::from_binary32(head[i + half]).expect("finite");
+            let mut first = Row::ZERO;
+            add(&mut first, x.mantissa * c, x.exponent - 30);
+            add(&mut first, -(y.mantissa * s), y.exponent - 30);
+            let mut second = Row::ZERO;
+            add(&mut second, y.mantissa * c, y.exponent - 30);
+            add(&mut second, x.mantissa * s, x.exponent - 30);
+            out[i] = hologram_ai_exact::round_to_binary32(&first);
+            out[i + half] = hologram_ai_exact::round_to_binary32(&second);
+        }
+        out
+    };
+    let mut wrong = Vec::new();
+    let mut rows = 0;
+    while proofs.contains(&format!("\n  name: rotate_firsts_row_{rows},\n")) {
+        for (part, offset) in [("firsts", 0), ("seconds", 1)] {
+            let name = format!("rotate_{part}_row_{rows}");
+            let found = declaration(&proofs, &name);
+            assert!(
+                found.contains("proof: reflexivity{}") && found.contains("axioms: []"),
+                "{name} must be evaluated by Lean:\n{found}"
+            );
+            let statement = found
+                .split(&format!("statement: ((Engine.Stage.Rotate::{part}From "))
+                .nth(1)
+                .unwrap_or_else(|| panic!("{name} is not an evaluation of {part}From"));
+            let (head, rest) = cons_list(statement);
+            let (frequencies, rest) = cons_list(rest.trim_start());
+            let (numbers, rest) = rest.trim_start().split_once(')').expect("the sizes");
+            let n: Vec<u64> = numbers
+                .split_whitespace()
+                .map(|x| x.parse().expect("a number"))
+                .collect();
+            let (position, half) = (n[0] as u32, n[1] as usize);
+            let expected = cons_list(rest.trim_start().strip_prefix("= ").expect("an equation")).0;
+            let head: Vec<u32> = head.iter().map(|&x| x as u32).collect();
+            let rotated = rotate(&head, &frequencies, position);
+            let rust: Vec<u64> = rotated[offset * half..(offset + 1) * half]
+                .iter()
+                .map(|&x| u64::from(x))
+                .collect();
+            if rust != expected {
+                wrong.push(format!("{name}: cpu-decode's rotation gives {rust:?}"));
+            }
+        }
+        rows += 1;
+    }
+    assert!(
+        wrong.is_empty(),
+        "cpu-decode's rotation disagrees with the stage:\n{}",
+        wrong.join("\n")
+    );
+    assert!(rows >= 4, "four heads are evaluated, found {rows}");
+}
+
+/// `KN-89`: The residual and bias additions are defined in LexLean, not Rust: Engine.Stage.Residual::addWord is two binary32 values summed exactly at 2^-149 and rounded once by KN-62's Binary32::round, as cpu-decode's add; Lean proves every sum is a word and the addition commutes, for every input, and evaluates sums that the kernel test replays through cpu-decode's add arithmetic on crates/exact's Row and round_to_binary32
+#[test]
+fn kernel_kn_89() {
+    use hologram_ai_exact::{Dyadic, Row};
+    assert_proofs_are_gated();
+    let proofs = model("app/src/Proofs/StageResidual.lex.tex");
+    assert_pinned(
+        &proofs,
+        "residual_add_commutes",
+        "((Engine.Stage.Residual::addWord a b) = (Engine.Stage.Residual::addWord b a))",
+        "Quot.sound, propext",
+    );
+    assert!(
+        proofs.contains("\n  name: residual_add_is_word,\n"),
+        "residual_add_is_word is the stage's guarantee"
+    );
+    // cpu-decode's add, whose arithmetic the replay repeats.
+    let decoder = std::fs::read_to_string(root().join("crates/cpu-decode/src/lib.rs"))
+        .expect("cpu-decode's source");
+    for line in [
+        "fn add(a: u32, b: u32) -> Result<u32, DecodeError> {",
+        "add_to(&mut row, a.mantissa, a.exponent);",
+        "add_to(&mut row, b.mantissa, b.exponent);",
+        "Ok(exact::round_to_binary32(&row))",
+    ] {
+        assert!(decoder.contains(line), "cpu-decode's add changed: {line}");
+    }
+    let add = |a: u32, b: u32| -> u32 {
+        let (a, b) = (
+            Dyadic::from_binary32(a).expect("finite"),
+            Dyadic::from_binary32(b).expect("finite"),
+        );
+        let mut row = Row::ZERO;
+        row.add_scaled(a.mantissa.unsigned_abs(), a.exponent, a.mantissa < 0);
+        row.add_scaled(b.mantissa.unsigned_abs(), b.exponent, b.mantissa < 0);
+        hologram_ai_exact::round_to_binary32(&row)
+    };
+    let found = declaration(&proofs, "residual_row_0");
+    assert!(
+        found.contains("proof: reflexivity{}") && found.contains("axioms: []"),
+        "residual_row_0 must be evaluated by Lean:\n{found}"
+    );
+    let statement = found
+        .split("statement: ((Engine.Stage.Residual::addFrom ")
+        .nth(1)
+        .expect("an evaluation of addFrom");
+    let (xs, rest) = cons_list(statement);
+    let (ys, rest) = cons_list(rest.trim_start());
+    let (_, rest) = rest.trim_start().split_once(')').expect("the sizes");
+    let expected = cons_list(rest.trim_start().strip_prefix("= ").expect("an equation")).0;
+    let rust: Vec<u64> = xs
+        .iter()
+        .zip(&ys)
+        .map(|(&a, &b)| u64::from(add(a as u32, b as u32)))
+        .collect();
+    assert_eq!(
+        rust, expected,
+        "residual_row_0: cpu-decode's add disagrees with the stage"
+    );
+}
+
+/// `KN-91`: Reading a token's embedding row is defined in LexLean, not Rust: Engine.Stage.Embedding::halfRow, brainRow and singleRow read row id of an f16, bfloat16 or binary32 table, two 16-bit values or one 32-bit value to a little-endian word, and give the binary32 of the same value exactly, -0 as +0, as cpu-decode's step reads its embedding through Dense::at and round_exact; Lean proves every half read is a word and a row has hidden values, and evaluates rows that the kernel test replays through crates/exact's Dense::at and round_exact
+#[test]
+fn kernel_kn_91() {
+    use hologram_ai_exact::Dense;
+    assert_proofs_are_gated();
+    let proofs = model("app/src/Proofs/StageEmbedding.lex.tex");
+    for name in [
+        "embedding_half_is_word",
+        "embedding_half_count",
+        "embedding_brain_count",
+        "embedding_single_count",
+    ] {
+        assert!(
+            proofs.contains(&format!("\n  name: {name},\n")),
+            "{name} is the stage's guarantee"
+        );
+    }
+    let decoder = std::fs::read_to_string(root().join("crates/cpu-decode/src/lib.rs"))
+        .expect("cpu-decode's source");
+    for line in [
+        "let e = half(model.embedding, id * hidden + k)?;",
+        "Ok(exact::round_exact(e.mantissa, e.exponent))",
+        "weights.at(i).map_err(DecodeError::Exact)",
+    ] {
+        assert!(
+            decoder.contains(line),
+            "cpu-decode's embedding read changed: {line}"
+        );
+    }
+    let mut wrong = Vec::new();
+    let mut rows = 0;
+    while proofs.contains(&format!("\n  name: embedding_row_{rows},\n")) {
+        let name = format!("embedding_row_{rows}");
+        let found = declaration(&proofs, &name);
+        assert!(
+            found.contains("proof: reflexivity{}") && found.contains("axioms: []"),
+            "{name} must be evaluated by Lean:\n{found}"
+        );
+        let (format, statement) = ["halfRow", "brainRow", "singleRow"]
+            .iter()
+            .find_map(|f| {
+                found
+                    .split(&format!("statement: ((Engine.Stage.Embedding::{f} "))
+                    .nth(1)
+                    .map(|s| (*f, s))
+            })
+            .expect("an evaluation of a row");
+        let (words, rest) = cons_list(statement);
+        let (sizes, rest) = rest.trim_start().split_once(')').expect("id and hidden");
+        let s: Vec<usize> = sizes
+            .split_whitespace()
+            .map(|x| x.parse().expect("a size"))
+            .collect();
+        let (id, hidden) = (s[0], s[1]);
+        let expected = cons_list(rest.trim_start().strip_prefix("= ").expect("an equation")).0;
+        let bytes: Vec<u8> = words
+            .iter()
+            .flat_map(|&w| (w as u32).to_le_bytes())
+            .collect();
+        let table = match format {
+            "halfRow" => Dense::F16(&bytes),
+            "brainRow" => Dense::Bf16(&bytes),
+            _ => Dense::F32(&bytes),
+        };
+        let rust: Vec<u64> = (0..hidden)
+            .map(|k| {
+                let e = table.at(id * hidden + k).expect("a finite value");
+                u64::from(hologram_ai_exact::round_exact(e.mantissa, e.exponent))
+            })
+            .collect();
+        if rust != expected {
+            wrong.push(format!("{name}: cpu-decode's read gives {rust:?}"));
+        }
+        rows += 1;
+    }
+    assert!(
+        wrong.is_empty(),
+        "cpu-decode's embedding read disagrees with the stage:\n{}",
+        wrong.join("\n")
+    );
+    assert!(rows >= 4, "four rows are evaluated, found {rows}");
+}
+
+/// A LexLean list written as `(cons a ...)` or as `(Engine.Word::joined A B)`
+/// of such lists, at the start of `text`, and the text after it.
+fn joined_list(text: &str) -> (Vec<u64>, &str) {
+    if let Some(rest) = text.strip_prefix("(Engine.Word::joined ") {
+        let (mut first, rest) = joined_list(rest);
+        let (second, rest) = joined_list(rest.trim_start());
+        first.extend(second);
+        (first, rest.strip_prefix(')').expect("a closed join"))
+    } else {
+        cons_list(text)
+    }
+}
+
+/// `KN-92`: The logits head is defined in LexLean, not Rust: Engine.Stage.Head::head puts the input on KN-61's sixteen-bit codes and group powers, multiplies each row of f16 or binary32 weights by them exactly, each group at its own power, and rounds each logit once by KN-62's Binary32::round, as cpu-decode's head through crates/exact's dense_product_with; Lean proves every logit is a word and the head gives one logit a row, and evaluates heads that the kernel test replays through dense_product_with
+#[test]
+fn kernel_kn_92() {
+    use hologram_ai_exact::{Dense, DenseLayout, Grouping, Scheme, Width};
+    assert_proofs_are_gated();
+    let proofs = model("app/src/Proofs/StageHead.lex.tex");
+    for name in ["head_logit_is_word", "head_count"] {
+        assert!(
+            proofs.contains(&format!("\n  name: {name},\n")),
+            "{name} is the stage's guarantee"
+        );
+    }
+    let decoder = std::fs::read_to_string(root().join("crates/cpu-decode/src/lib.rs"))
+        .expect("cpu-decode's source");
+    for line in [
+        "} => exact::dense_product_with(",
+        "DenseLayout::OutputMajor,",
+        "const SCHEME: Scheme = Scheme {",
+        "width: Width::Sixteen,",
+        "grouping: Grouping::Groups,",
+    ] {
+        assert!(decoder.contains(line), "cpu-decode's head changed: {line}");
+    }
+    let scheme = Scheme {
+        width: Width::Sixteen,
+        grouping: Grouping::Groups,
+    };
+    let mut wrong = Vec::new();
+    let mut rows = 0;
+    while proofs.contains(&format!("\n  name: head_row_{rows},\n")) {
+        let name = format!("head_row_{rows}");
+        let found = declaration(&proofs, &name);
+        assert!(
+            found.contains("proof: reflexivity{}") && found.contains("axioms: []"),
+            "{name} must be evaluated by Lean:\n{found}"
+        );
+        let statement = found
+            .split("statement: ((Engine.Stage.Head::head ")
+            .nth(1)
+            .expect("an evaluation of head");
+        let (input, rest) = joined_list(statement);
+        let (format, rest) = rest.trim_start().split_once(' ').expect("a format");
+        let (table, rest) = joined_list(rest.trim_start());
+        let (sizes, rest) = rest.trim_start().split_once(')').expect("columns and rows");
+        let s: Vec<usize> = sizes
+            .split_whitespace()
+            .map(|x| x.parse().expect("a size"))
+            .collect();
+        let (columns, count) = (s[0], s[1]);
+        let expected = cons_list(rest.trim_start().strip_prefix("= ").expect("an equation")).0;
+        let input: Vec<u32> = input.iter().map(|&x| x as u32).collect();
+        let bytes: Vec<u8> = if format == "0" {
+            table
+                .iter()
+                .flat_map(|&w| (w as u32).to_le_bytes())
+                .take(2 * columns * count)
+                .collect()
+        } else {
+            table
+                .iter()
+                .flat_map(|&w| (w as u32).to_le_bytes())
+                .collect()
+        };
+        let weights = if format == "0" {
+            Dense::F16(&bytes)
+        } else {
+            Dense::F32(&bytes)
+        };
+        let rust: Vec<u64> = hologram_ai_exact::dense_product_with(
+            &input,
+            weights,
+            DenseLayout::OutputMajor,
+            columns,
+            count,
+            scheme,
+        )
+        .expect("a head within bounds")
+        .into_iter()
+        .map(u64::from)
+        .collect();
+        if rust != expected {
+            wrong.push(format!("{name}: dense_product_with gives {rust:?}"));
+        }
+        rows += 1;
+    }
+    assert!(
+        wrong.is_empty(),
+        "crates/exact's head disagrees with the stage:\n{}",
+        wrong.join("\n")
+    );
+    assert!(rows >= 3, "three heads are evaluated, found {rows}");
+}
+
+/// `KN-93`: A q4 product is defined in LexLean, not Rust: Engine.Stage.Q4Product::product puts the input on KN-61's sixteen-bit codes and group powers, multiplies each code by its four-bit weight less the block's zero point (eight, or packed) and by the block's f16 or binary32 scale, exactly, each group at its own power, and rounds each row once by KN-62's Binary32::round, as cpu-decode's products through crates/exact's q4_product_with; Lean proves every row is a word and the product gives one output a row, and evaluates products that the kernel test replays through q4_product_with
+#[test]
+fn kernel_kn_93() {
+    use hologram_ai_exact::{Grouping, Q4Matrix, Q4Scales, Q4Zeros, Scheme, Width};
+    assert_proofs_are_gated();
+    let proofs = model("app/src/Proofs/StageQ4Product.lex.tex");
+    for name in ["q4_row_is_word", "q4_count"] {
+        assert!(
+            proofs.contains(&format!("\n  name: {name},\n")),
+            "{name} is the stage's guarantee"
+        );
+    }
+    let decoder = std::fs::read_to_string(root().join("crates/cpu-decode/src/lib.rs"))
+        .expect("cpu-decode's source");
+    assert!(
+        decoder.contains("Self::Q4(matrix) => exact::q4_product_with(input, &matrix, SCHEME)?,"),
+        "cpu-decode's q4 product changed"
+    );
+    let scheme = Scheme {
+        width: Width::Sixteen,
+        grouping: Grouping::Groups,
+    };
+    let bytes = |words: &[u64]| -> Vec<u8> {
+        words
+            .iter()
+            .flat_map(|&w| (w as u32).to_le_bytes())
+            .collect()
+    };
+    let mut wrong = Vec::new();
+    let mut rows = 0;
+    while proofs.contains(&format!("\n  name: q4_row_{rows},\n")) {
+        let name = format!("q4_row_{rows}");
+        let found = declaration(&proofs, &name);
+        assert!(
+            found.contains("proof: reflexivity{}") && found.contains("axioms: []"),
+            "{name} must be evaluated by Lean:\n{found}"
+        );
+        let statement = found
+            .split("statement: ((Engine.Stage.Q4Product::product ")
+            .nth(1)
+            .expect("an evaluation of product");
+        let (input, rest) = joined_list(statement);
+        let (weights, rest) = joined_list(rest.trim_start());
+        let (zeros, rest) = cons_list(rest.trim_start());
+        let mut parts = rest.trim_start().splitn(3, ' ');
+        let packed = parts.next().expect("packed") == "1";
+        let format = parts.next().expect("format").to_string();
+        let rest = parts.next().expect("the rest");
+        let (scales, rest) = cons_list(rest.trim_start());
+        let (sizes, rest) = rest.trim_start().split_once(')').expect("the shape");
+        let s: Vec<usize> = sizes
+            .split_whitespace()
+            .map(|x| x.parse().expect("a size"))
+            .collect();
+        let (count, columns, block) = (s[0], s[1], s[2]);
+        let expected = cons_list(rest.trim_start().strip_prefix("= ").expect("an equation")).0;
+        let blocks = columns.div_ceil(block);
+        let code_bytes: Vec<u8> = bytes(&weights)
+            .into_iter()
+            .take(count * blocks * block / 2)
+            .collect();
+        let scale_width = if format == "0" { 2 } else { 4 };
+        let scale_bytes: Vec<u8> = bytes(&scales)
+            .into_iter()
+            .take(count * blocks * scale_width)
+            .collect();
+        let zero_bytes: Vec<u8> = bytes(&zeros)
+            .into_iter()
+            .take(count * blocks.div_ceil(2))
+            .collect();
+        let matrix = Q4Matrix {
+            codes: &code_bytes,
+            scales: if format == "0" {
+                Q4Scales::F16(&scale_bytes)
+            } else {
+                Q4Scales::F32(&scale_bytes)
+            },
+            zeros: if packed {
+                Q4Zeros::Packed(&zero_bytes)
+            } else {
+                Q4Zeros::Eight
+            },
+            rows: count,
+            columns,
+            block,
+        };
+        let input: Vec<u32> = input.iter().map(|&x| x as u32).collect();
+        let rust: Vec<u64> = hologram_ai_exact::q4_product_with(&input, &matrix, scheme)
+            .expect("a product within bounds")
+            .into_iter()
+            .map(u64::from)
+            .collect();
+        if rust != expected {
+            wrong.push(format!("{name}: q4_product_with gives {rust:?}"));
+        }
+        rows += 1;
+    }
+    assert!(
+        wrong.is_empty(),
+        "crates/exact's q4 product disagrees with the stage:\n{}",
+        wrong.join("\n")
+    );
+    assert!(rows >= 3, "three products are evaluated, found {rows}");
+}
