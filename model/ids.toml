@@ -1138,3 +1138,9 @@ id = "KN-100"
 level = "build"
 suite = "kernel"
 statement = "The residual stream's add runs on WebGPU in integers only, as a kernel defined in LexLean: residualAdd adds two binary32 words exactly and rounds the sum once to nearest even, zero as +0, past the largest finite as infinity, as Engine.Stage.Residual's addWord does; decision 48 prints it as kernel 7, Lean checks the guest prints it exactly as renderKernel does, and Lean runs it over eight fixture pairs (a plain sum, a cancellation to +0, a tie to even, subnormals, an overflow, a sign change, -0 plus 0 and a one-ulp cancellation) and gets Engine.Stage.Residual's addFrom of them, evaluated at those fixtures and not for every input"
+
+[[id]]
+id = "KN-101"
+level = "build"
+suite = "kernel"
+statement = "The q4 group sums kernel is printed once for every shape: decision 48's kind 8 prints q4GroupSumsShaped, kind 1's tree with units and the row's codes read from a fifth buffer rather than written into the text, and Lean checks that the guest prints it exactly as renderKernel does, so the printer is proved for every units and width; the page reads it once and passes each product's shape in that buffer; Lean runs it at the fixture machine with shapes 2 by 64, 0 by 0 and 2 by 0 and gets kind 1's words for each, evaluated at those shapes and not for every input; kind 1's answers are unchanged"

@@ -1,0 +1,17 @@
+\begin{lexlean}{Proofs.GpuCodeShaped}
+\useglossary{lexlean.std.bool@1.2.0}
+\useglossary{lexlean.std.nat@1.2.0}
+\useglossary{prism.arch@1.0.0}
+\importmodule{Engine.Code}
+\importmodule{Engine.Gpu}
+\title{Bounded byte buffer}
+\begin{semanticmodule}
+theorem{
+  name: q4_shaped_code_prints_tree,
+  parameters: [],
+  statement: ((Engine.Code::renderKernelC 5 7 (record Engine.Code::Pieces {p0 := (Engine.Code::q4GroupSumsShapedCode0), p1 := (Engine.Code::q4GroupSumsShapedCode1), p2 := (Engine.Code::q4GroupSumsShapedCode2), p3 := (Engine.Code::q4GroupSumsShapedCode3), p4 := (Engine.Code::q4GroupSumsShapedCode4), p5 := 0x, p6 := 0x, p7 := 0x, p8 := 0x, p9 := 0x, p10 := 0x, p11 := 0x, p12 := 0x, p13 := 0x, p14 := 0x, p15 := 0x, p16 := 0x, p17 := 0x, p18 := 0x, p19 := 0x, p20 := 0x, p21 := 0x, p22 := 0x, p23 := 0x, p24 := 0x, p25 := 0x, p26 := 0x, p27 := 0x, p28 := 0x, p29 := 0x, p30 := 0x, p31 := 0x}) 0x) = (Engine.Gpu::renderKernel 5 7 (Engine.Gpu::q4GroupSumsShaped))),
+  proof: reflexivity{},
+  axioms: [Quot.sound, propext]
+}
+\end{semanticmodule}
+\end{lexlean}

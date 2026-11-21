@@ -4898,7 +4898,7 @@ fn kernel_kn_49() {
             (q4(0, 0, 5, 128), "invalid request"),
             (q4(0, 0, 4, 128)[..16].to_vec(), "invalid request"),
             (
-                vec![48, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                vec![48, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
                 "invalid request",
             ),
             (
@@ -6940,5 +6940,106 @@ fn kernel_kn_100() {
                 "invalid request",
             ),
         ],
+    );
+}
+
+/// `KN-101`: The q4 group sums kernel is printed once for every shape: decision 48's kind 8 prints q4GroupSumsShaped, kind 1's tree with units and the row's codes read from a fifth buffer rather than written into the text, and Lean checks that the guest prints it exactly as renderKernel does, so the printer is proved for every units and width; the page reads it once and passes each product's shape in that buffer; Lean runs it at the fixture machine with shapes 2 by 64, 0 by 0 and 2 by 0 and gets kind 1's words for each, evaluated at those shapes and not for every input; kind 1's answers are unchanged
+#[test]
+fn kernel_kn_101() {
+    assert_proofs_are_gated();
+    assert_pinned(
+        &model("app/src/Proofs/GpuCodeShaped.lex.tex"),
+        "q4_shaped_code_prints_tree",
+        "((Engine.Code::renderKernelC 5 7 (record Engine.Code::Pieces {p0 := (Engine.Code::q4GroupSumsShapedCode0), p1 := (Engine.Code::q4GroupSumsShapedCode1), p2 := (Engine.Code::q4GroupSumsShapedCode2), p3 := (Engine.Code::q4GroupSumsShapedCode3), p4 := (Engine.Code::q4GroupSumsShapedCode4), p5 := 0x, p6 := 0x, p7 := 0x, p8 := 0x, p9 := 0x, p10 := 0x, p11 := 0x, p12 := 0x, p13 := 0x, p14 := 0x, p15 := 0x, p16 := 0x, p17 := 0x, p18 := 0x, p19 := 0x, p20 := 0x, p21 := 0x, p22 := 0x, p23 := 0x, p24 := 0x, p25 := 0x, p26 := 0x, p27 := 0x, p28 := 0x, p29 := 0x, p30 := 0x, p31 := 0x}) 0x) = (Engine.Gpu::renderKernel 5 7 (Engine.Gpu::q4GroupSumsShaped)))",
+        "Quot.sound, propext",
+    );
+    assert_pinned(
+        &model("app/src/Proofs/GpuQ4Shaped.lex.tex"),
+        "q4_shaped_is_literal_2_64",
+        "((Engine.Gpu::nthBuffer (project (Engine.GpuRun::runAll 100 (fun (m : Engine.Gpu::Machine) (e : Engine.Gpu::Expr) => (Engine.Gpu::eval m e)) 2 (Engine.Gpu::shapedMachine (Engine.Gpu::fixtureMachine 0) 2 64) (Engine.Gpu::q4GroupSumsShaped)) buffers) 3) = (Engine.Gpu::nthBuffer (project (Engine.GpuRun::runAll 100 (fun (m : Engine.Gpu::Machine) (e : Engine.Gpu::Expr) => (Engine.Gpu::eval m e)) 2 (Engine.Gpu::fixtureMachine 0) (Engine.Gpu::q4GroupSums 2 64 0 false)) buffers) 3))",
+        "",
+    );
+    assert_pinned(
+        &model("app/src/Proofs/GpuQ4ShapedZero.lex.tex"),
+        "q4_shaped_is_literal_0_0",
+        "((Engine.Gpu::nthBuffer (project (Engine.GpuRun::runAll 100 (fun (m : Engine.Gpu::Machine) (e : Engine.Gpu::Expr) => (Engine.Gpu::eval m e)) 2 (Engine.Gpu::shapedMachine (Engine.Gpu::fixtureMachine 0) 0 0) (Engine.Gpu::q4GroupSumsShaped)) buffers) 3) = (Engine.Gpu::nthBuffer (project (Engine.GpuRun::runAll 100 (fun (m : Engine.Gpu::Machine) (e : Engine.Gpu::Expr) => (Engine.Gpu::eval m e)) 2 (Engine.Gpu::fixtureMachine 0) (Engine.Gpu::q4GroupSums 0 0 0 false)) buffers) 3))",
+        "",
+    );
+    assert_pinned(
+        &model("app/src/Proofs/GpuQ4ShapedNoWidth.lex.tex"),
+        "q4_shaped_is_literal_2_0",
+        "((Engine.Gpu::nthBuffer (project (Engine.GpuRun::runAll 100 (fun (m : Engine.Gpu::Machine) (e : Engine.Gpu::Expr) => (Engine.Gpu::eval m e)) 2 (Engine.Gpu::shapedMachine (Engine.Gpu::fixtureMachine 0) 2 0) (Engine.Gpu::q4GroupSumsShaped)) buffers) 3) = (Engine.Gpu::nthBuffer (project (Engine.GpuRun::runAll 100 (fun (m : Engine.Gpu::Machine) (e : Engine.Gpu::Expr) => (Engine.Gpu::eval m e)) 2 (Engine.Gpu::fixtureMachine 0) (Engine.Gpu::q4GroupSums 2 0 0 false)) buffers) 3))",
+        "",
+    );
+    let render = model("app/src/Kernel/Render.lex.tex");
+    let render = declaration(&render, "renderText");
+    assert!(
+        render.contains("(if ((Kernel.Wire::fieldAt value 1 1) =? 8) then (Engine.Code::renderKernelC 5 7 (record Engine.Code::Pieces {p0 := (Engine.Code::q4GroupSumsShapedCode0)"),
+        "decision 48 must print the shaped group sums as kernel 8:\n{render}"
+    );
+    let claims: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(root().join("crates/conformance/tests/kernel/claims/048.json"))
+            .expect("the claims the crates make of the kernel"),
+    )
+    .expect("048.json is JSON");
+    let text_of = |kind: u8, units: u8, width: [u8; 2]| {
+        let mut text = String::new();
+        for piece in 0u8.. {
+            let request: String = [
+                48u8, kind, 0, piece, 0, 0, 0, units, 0, 0, width[0], width[1], 0, 0, 0, 0, 0,
+            ]
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+            let answer = claims["claims"]
+                .as_array()
+                .expect("a list of claims")
+                .iter()
+                .find(|one| one["request"].as_str() == Some(request.as_str()))
+                .and_then(|one| one["answer"].as_str())
+                .unwrap_or_else(|| panic!("no claim for decision 48's {request}"));
+            if answer.is_empty() {
+                break;
+            }
+            text.push_str(answer);
+        }
+        text
+    };
+    let shaped = text_of(8, 0, [0, 0]);
+    assert!(
+        shaped.contains("rd4(0u)") && shaped.contains("rd4(1u)") && !shaped.contains("128u"),
+        "kind 8 must read its shape from buffer 4, not print it:\n{shaped}"
+    );
+    assert!(
+        !shaped.contains("f32") && !shaped.contains("f16") && !shaped.contains("override units"),
+        "kind 8 must be integers only, its shape a runtime read:\n{shaped}"
+    );
+    // Kind 1's answer is unchanged: still the 128-code text with its width written in.
+    assert!(
+        text_of(1, 4, [0, 128]).contains("128u"),
+        "kind 1 must still print its shape"
+    );
+    assert_claimed(
+        48,
+        &[
+            (
+                vec![48, 8, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                "invalid request",
+            ),
+            (
+                vec![48, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 128, 0, 0, 0, 0, 0],
+                "invalid request",
+            ),
+            (
+                vec![48, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                "invalid request",
+            ),
+        ],
+    );
+    let page = std::fs::read_to_string(root().join("site/app/engine/integer-gpu.mjs"))
+        .expect("the page's WebGPU worker");
+    assert!(
+        page.contains("sums: await printed(8, 0, 0)") && !page.contains("printed(1,"),
+        "the page must read kind 8 once and no longer kind 1"
     );
 }

@@ -641,3 +641,10 @@ Feature: kernel
     When Lean checks residual_add_code_prints_tree, residual_add_matches_stage and residual_add_fixture_words, and the app recipe replays decision 48's claims for kernel 7 through the compiled guest
     Then the guest prints renderKernel's text of the tree, and the kernel's words over the fixture pairs are Engine.Stage.Residual's addFrom of them
     And the printed text names no f32 or f16
+
+  @KN-101 @build
+  Scenario: The q4 group sums kernel is printed once for every shape: decision 48's kind 8 prints q4GroupSumsShaped, kind 1's tree with units and the row's codes read from a fifth buffer rather than written into the text, and Lean checks that the guest prints it exactly as renderKernel does, so the printer is proved for every units and width; the page reads it once and passes each product's shape in that buffer; Lean runs it at the fixture machine with shapes 2 by 64, 0 by 0 and 2 by 0 and gets kind 1's words for each, evaluated at those shapes and not for every input; kind 1's answers are unchanged
+    Given app/src/Engine/Gpu.lex.tex's q4GroupSumsShaped and the guest's byte code of it in app/src/Engine/Code.lex.tex
+    When Lean checks q4_shaped_code_prints_tree and the q4_shaped_is_literal theorems, and the app recipe replays decision 48's claims for kind 8 through the compiled guest
+    Then the guest prints renderKernel's text of the tree, one text with no shape in it, and the kernel at each fixture shape gives kind 1's words
+    And kind 8 is refused with units or a width, and the page asks for kind 8 once and binds the shape as a fifth buffer
