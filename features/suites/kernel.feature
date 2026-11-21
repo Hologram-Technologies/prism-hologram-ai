@@ -634,3 +634,10 @@ Feature: kernel
     When lexlean verify checks Proofs.StageQ4Product in the gate
     Then q4_row_is_word holds for every input, and q4_count gives one output a row
     And q4_row_0 to q4_row_2 evaluate the stage on f16 and binary32 scales with stored and default zero points, and kernel_kn_93 replays them through crates/exact's q4_product_with and finds the same words
+
+  @KN-100 @build
+  Scenario: The residual stream's add runs on WebGPU in integers only, as a kernel defined in LexLean: residualAdd adds two binary32 words exactly and rounds the sum once to nearest even, zero as +0, past the largest finite as infinity, as Engine.Stage.Residual's addWord does; decision 48 prints it as kernel 7, Lean checks the guest prints it exactly as renderKernel does, and Lean runs it over eight fixture pairs (a plain sum, a cancellation to +0, a tie to even, subnormals, an overflow, a sign change, -0 plus 0 and a one-ulp cancellation) and gets Engine.Stage.Residual's addFrom of them, evaluated at those fixtures and not for every input
+    Given app/src/Engine/Gpu.lex.tex's residualAdd and the guest's byte code of it in app/src/Engine/Code.lex.tex
+    When Lean checks residual_add_code_prints_tree, residual_add_matches_stage and residual_add_fixture_words, and the app recipe replays decision 48's claims for kernel 7 through the compiled guest
+    Then the guest prints renderKernel's text of the tree, and the kernel's words over the fixture pairs are Engine.Stage.Residual's addFrom of them
+    And the printed text names no f32 or f16

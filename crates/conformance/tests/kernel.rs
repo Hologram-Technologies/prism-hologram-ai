@@ -4898,7 +4898,7 @@ fn kernel_kn_49() {
             (q4(0, 0, 5, 128), "invalid request"),
             (q4(0, 0, 4, 128)[..16].to_vec(), "invalid request"),
             (
-                vec![48, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                vec![48, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
                 "invalid request",
             ),
             (
@@ -6871,4 +6871,74 @@ fn kernel_kn_93() {
         wrong.join("\n")
     );
     assert!(rows >= 3, "three products are evaluated, found {rows}");
+}
+
+/// `KN-100`: The residual stream's add runs on WebGPU in integers only, as a kernel defined in LexLean: residualAdd adds two binary32 words exactly and rounds the sum once to nearest even, zero as +0, past the largest finite as infinity, as Engine.Stage.Residual's addWord does; decision 48 prints it as kernel 7, Lean checks the guest prints it exactly as renderKernel does, and Lean runs it over eight fixture pairs (a plain sum, a cancellation to +0, a tie to even, subnormals, an overflow, a sign change, -0 plus 0 and a one-ulp cancellation) and gets Engine.Stage.Residual's addFrom of them, evaluated at those fixtures and not for every input
+#[test]
+fn kernel_kn_100() {
+    assert_proofs_are_gated();
+    assert_pinned(
+        &model("app/src/Proofs/GpuResidual.lex.tex"),
+        "residual_add_matches_stage",
+        "((Engine.Gpu::nthBuffer (project (Engine.GpuRun::runAll 60 (fun (m : Engine.Gpu::Machine) (e : Engine.Gpu::Expr) => (Engine.Gpu::eval m e)) 8 (Engine.Gpu::residualMachine (cons 1065353216 (cons 1065353216 (cons 1258291200 (cons 1 (cons 2139095039 (cons 3226013659 (cons 2147483648 (cons 1065353217 (nil Nat))))))))) (cons 1065353216 (cons 3212836864 (cons 1056964608 (cons 1 (cons 2139095039 (cons 1065353216 (cons 0 (cons 3212836864 (nil Nat)))))))))) (Engine.Gpu::residualAdd)) buffers) 2) = (Engine.Stage.Residual::addFrom (cons 1065353216 (cons 1065353216 (cons 1258291200 (cons 1 (cons 2139095039 (cons 3226013659 (cons 2147483648 (cons 1065353217 (nil Nat))))))))) (cons 1065353216 (cons 3212836864 (cons 1056964608 (cons 1 (cons 2139095039 (cons 1065353216 (cons 0 (cons 3212836864 (nil Nat))))))))) 0 8))",
+        "",
+    );
+    assert_pinned(
+        &model("app/src/Proofs/GpuCodeResidual.lex.tex"),
+        "residual_add_code_prints_tree",
+        "((Engine.Code::renderKernelC 3 23 (record Engine.Code::Pieces {p0 := (Engine.Code::residualAddCode0), p1 := (Engine.Code::residualAddCode1), p2 := (Engine.Code::residualAddCode2), p3 := (Engine.Code::residualAddCode3), p4 := (Engine.Code::residualAddCode4), p5 := (Engine.Code::residualAddCode5), p6 := (Engine.Code::residualAddCode6), p7 := (Engine.Code::residualAddCode7), p8 := (Engine.Code::residualAddCode8), p9 := (Engine.Code::residualAddCode9), p10 := (Engine.Code::residualAddCode10), p11 := (Engine.Code::residualAddCode11), p12 := (Engine.Code::residualAddCode12), p13 := (Engine.Code::residualAddCode13), p14 := (Engine.Code::residualAddCode14), p15 := (Engine.Code::residualAddCode15), p16 := (Engine.Code::residualAddCode16), p17 := (Engine.Code::residualAddCode17), p18 := (Engine.Code::residualAddCode18), p19 := (Engine.Code::residualAddCode19), p20 := (Engine.Code::residualAddCode20), p21 := (Engine.Code::residualAddCode21), p22 := (Engine.Code::residualAddCode22), p23 := 0x, p24 := 0x, p25 := 0x, p26 := 0x, p27 := 0x, p28 := 0x, p29 := 0x, p30 := 0x, p31 := 0x}) 0x) = (Engine.Gpu::renderKernel 3 23 (Engine.Gpu::residualAdd)))",
+        "Quot.sound, propext",
+    );
+    let gpu = model("app/src/Engine/Gpu.lex.tex");
+    let found = declaration(&gpu, "residualAdd");
+    assert!(
+        found.contains("parameters: []") && found.contains("result: Stmt"),
+        "residualAdd must be one kernel tree:\n{found}"
+    );
+    let render = model("app/src/Kernel/Render.lex.tex");
+    let render = declaration(&render, "renderText");
+    assert!(
+        render.contains("(Engine.Code::renderKernelC 3 23 (record Engine.Code::Pieces {p0 := (Engine.Code::residualAddCode0)"),
+        "decision 48 must print the residual add's checked code as kernel 7:\n{render}"
+    );
+    let claims: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(root().join("crates/conformance/tests/kernel/claims/048.json"))
+            .expect("the claims the crates make of the kernel"),
+    )
+    .expect("048.json is JSON");
+    let mut text = String::new();
+    for piece in 0u8.. {
+        let request: String = [48u8, 7, 0, piece, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let answer = claims["claims"]
+            .as_array()
+            .expect("a list of claims")
+            .iter()
+            .find(|one| one["request"].as_str() == Some(request.as_str()))
+            .and_then(|one| one["answer"].as_str())
+            .unwrap_or_else(|| panic!("no claim for decision 48's {request}"));
+        if answer.is_empty() {
+            break;
+        }
+        text.push_str(answer);
+    }
+    assert!(
+        !text.is_empty() && !text.contains("f32") && !text.contains("f16"),
+        "the residual add must be integers only:\n{text}"
+    );
+    assert_claimed(
+        48,
+        &[
+            (
+                vec![48, 7, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                "invalid request",
+            ),
+            (
+                vec![48, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0],
+                "invalid request",
+            ),
+        ],
+    );
 }
