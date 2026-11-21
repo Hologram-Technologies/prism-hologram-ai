@@ -256,6 +256,13 @@ Feature: gpu
     Then the kernel answers exact replay, and the residual read on both devices has one BLAKE3 and the residual stream's width
     And attention's output is other bits, and the layer past the model is out of range
 
+  @GP-71 @build
+  Scenario: A prompt sent while the model arrives runs its layers on WebGPU as they arrive: when decision 22 chose WebGPU, the page reads the printed kernels before the engine opens, the streamed engine's worker opens WebGPU with the layers held so far and the head, and each later layer's seven products are placed on WebGPU (EN-113) before that layer runs; the first token and the turn are the reference's
+    Given the engine page on a cross-origin-isolated page and GP-19's Qwen3-shaped ONNX export
+    When `just page-journey` sends "hi" in the same task as the click on Load
+    Then WebGPU holds the streamed engine's products when the load ends
+    And the sixteen tokens are the reference's
+
   @GP-61 @build
   Scenario: The page reads every address the module gives it as an unsigned 32-bit number: its answer's address and length, the address it allocates, and the addresses it passes when it asks for a product or a kernel answer; so a model whose weights take the module past 2 GiB of memory, as Llama 3.2 1B's do, is read at the right bytes and its products reach WebGPU, where read signed its slices were other bytes and the WebGPU worker refused them
     Given a stand-in module whose answer lies at 0xFFFFFFFC and which asks for a product at 0x80000020 and 0xFFFFFFF0
