@@ -6872,3 +6872,120 @@ fn kernel_kn_93() {
     );
     assert!(rows >= 3, "three products are evaluated, found {rows}");
 }
+
+/// `KN-96`: A layer's norm is defined in LexLean, not Rust: Engine.Stage.Norm::normRow puts each binary32 value on units of 2^-16 by KN-90's entry, takes KN-85's RMS norm with unit weights, and multiplies each result by its f16 or binary32 norm weight exactly and rounds once by KN-62's Binary32::round, refusing a row whose root is 0, as cpu-decode's norm does; Lean proves every output is a word and a row gives one word a value, and evaluates rows that the kernel test replays through crates/exact's rms_norm and round_exact
+#[test]
+fn kernel_kn_96() {
+    use hologram_ai_exact::{Dense, Dyadic};
+    assert_proofs_are_gated();
+    let proofs = model("app/src/Proofs/StageNorm.lex.tex");
+    for name in ["norm_word_is_word", "norm_count"] {
+        assert!(
+            proofs.contains(&format!("\n  name: {name},\n")),
+            "{name} is the stage's guarantee"
+        );
+    }
+    let decoder = std::fs::read_to_string(root().join("crates/cpu-decode/src/lib.rs"))
+        .expect("cpu-decode's source");
+    for line in [
+        "i64::try_from(shift_even(d.mantissa, d.exponent + 16))",
+        "let ones = vec![1i64 << 16; fixed.len()];",
+        "let normalised = exact::rms_norm(&fixed, &ones, epsilon).ok_or(DecodeError::NormRefused)?;",
+        "i128::from(n) * g.mantissa,",
+        "g.exponent - 16,",
+    ] {
+        assert!(decoder.contains(line), "cpu-decode's norm changed: {line}");
+    }
+    let shift_even = |value: i128, shift: i32| -> i128 {
+        if shift >= 0 {
+            return value
+                .checked_shl(shift.unsigned_abs())
+                .unwrap_or(if value < 0 { i128::MIN } else { i128::MAX });
+        }
+        let by = shift.unsigned_abs();
+        if by >= 127 {
+            return 0;
+        }
+        let magnitude = value.unsigned_abs();
+        let (whole, rest, half) = (
+            magnitude >> by,
+            magnitude & ((1u128 << by) - 1),
+            1u128 << (by - 1),
+        );
+        let up = rest > half || (rest == half && whole & 1 == 1);
+        let rounded = (whole + u128::from(up)) as i128;
+        if value < 0 {
+            -rounded
+        } else {
+            rounded
+        }
+    };
+    let mut wrong = Vec::new();
+    let mut rows = 0;
+    while proofs.contains(&format!("\n  name: norm_row_{rows},\n")) {
+        let name = format!("norm_row_{rows}");
+        let found = declaration(&proofs, &name);
+        assert!(
+            found.contains("proof: reflexivity{}") && found.contains("axioms: []"),
+            "{name} must be evaluated by Lean:\n{found}"
+        );
+        let statement = found
+            .split("statement: ((Engine.Stage.Norm::normRow ")
+            .nth(1)
+            .expect("an evaluation of normRow");
+        let (xs, rest) = joined_list(statement);
+        let (format, rest) = rest.trim_start().split_once(' ').expect("a format");
+        let (weights, rest) = joined_list(rest.trim_start());
+        let (sizes, rest) = rest
+            .trim_start()
+            .split_once(')')
+            .expect("count and epsilon");
+        let s: Vec<u64> = sizes
+            .split_whitespace()
+            .map(|x| x.parse().expect("a number"))
+            .collect();
+        let (count, epsilon) = (s[0] as usize, s[1]);
+        let expected = cons_list(rest.trim_start().strip_prefix("= ").expect("an equation")).0;
+        let fixed: Vec<i64> = xs
+            .iter()
+            .map(|&b| {
+                let d = Dyadic::from_binary32(b as u32).expect("finite");
+                i64::try_from(shift_even(d.mantissa, d.exponent + 16)).expect("within i64")
+            })
+            .collect();
+        let ones = vec![1i64 << 16; count];
+        let bytes: Vec<u8> = weights
+            .iter()
+            .flat_map(|&w| (w as u32).to_le_bytes())
+            .collect();
+        let table = if format == "0" {
+            Dense::F16(&bytes)
+        } else {
+            Dense::F32(&bytes)
+        };
+        let rust: Vec<u64> = match hologram_ai_exact::rms_norm(&fixed, &ones, epsilon) {
+            None => Vec::new(),
+            Some(normalised) => normalised
+                .iter()
+                .enumerate()
+                .map(|(i, &n)| {
+                    let g = table.at(i).expect("a finite weight");
+                    u64::from(hologram_ai_exact::round_exact(
+                        i128::from(n) * g.mantissa,
+                        g.exponent - 16,
+                    ))
+                })
+                .collect(),
+        };
+        if rust != expected {
+            wrong.push(format!("{name}: cpu-decode's norm gives {rust:?}"));
+        }
+        rows += 1;
+    }
+    assert!(
+        wrong.is_empty(),
+        "cpu-decode's norm disagrees with the stage:\n{}",
+        wrong.join("\n")
+    );
+    assert!(rows >= 3, "three rows are evaluated, found {rows}");
+}

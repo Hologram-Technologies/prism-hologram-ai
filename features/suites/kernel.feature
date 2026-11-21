@@ -634,3 +634,10 @@ Feature: kernel
     When lexlean verify checks Proofs.StageQ4Product in the gate
     Then q4_row_is_word holds for every input, and q4_count gives one output a row
     And q4_row_0 to q4_row_2 evaluate the stage on f16 and binary32 scales with stored and default zero points, and kernel_kn_93 replays them through crates/exact's q4_product_with and finds the same words
+
+  @KN-96 @build
+  Scenario: A layer's norm is defined in LexLean, not Rust: Engine.Stage.Norm::normRow puts each binary32 value on units of 2^-16 by KN-90's entry, takes KN-85's RMS norm with unit weights, and multiplies each result by its f16 or binary32 norm weight exactly and rounds once by KN-62's Binary32::round, refusing a row whose root is 0, as cpu-decode's norm does; Lean proves every output is a word and a row gives one word a value, and evaluates rows that the kernel test replays through crates/exact's rms_norm and round_exact
+    Given the stage in app/src/Engine/Stage/Norm.lex.tex and its proofs in app/src/Proofs/StageNorm.lex.tex
+    When lexlean verify checks Proofs.StageNorm in the gate
+    Then norm_word_is_word bounds every output by 4286578688, so each is a binary32 word, and norm_count gives one word a value
+    And norm_row_0 to norm_row_2 evaluate the stage, and kernel_kn_96 replays them through crates/exact's rms_norm and round_exact and finds cpu-decode's words
