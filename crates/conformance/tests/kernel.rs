@@ -7295,7 +7295,7 @@ fn kernel_kn_98() {
     );
 }
 
-/// `KN-99`: A model's pages stream into the decode step in chunks of any size and are admitted inside it: Engine.Stage.DecodeSession::guestStep feeds each page chunk into KN-60's BLAKE3 stream while the session admits, and admits a page only when the streamed digest is the one the request names, its phase then exactly KN-45's sessionPhase; Lean proves, for every model and state, that two page chunks hash as the two joined (by KN-60's stream_cut), a chunk keeps an admitting session admitting, a page whose digest differs or whose address is not BLAKE3 fails the session, and the session is ready only with every page of the manifest, and evaluates a 64-byte page in chunks of 30 and 34 admitted under BLAKE3's published digest and refused under one bit changed
+/// `KN-99`: A model's pages stream into the decode step in chunks of any size and are admitted inside it: Engine.Stage.DecodeSession::guestStep feeds each page chunk into KN-60's BLAKE3 stream while the session admits, and admits a page only when the streamed digest is the one the request names, its phase then exactly KN-45's sessionPhase; for every model and state, two page chunks hash as the two joined (by KN-60's stream_cut), a chunk keeps an admitting session admitting, a page whose digest differs or whose address is not BLAKE3 fails the session, and the session is ready only with every page of the manifest; and a 64-byte page in chunks of 30 and 34 is admitted under BLAKE3's published digest and refused under it with one bit changed
 #[test]
 fn kernel_kn_99() {
     assert_proofs_are_gated();
