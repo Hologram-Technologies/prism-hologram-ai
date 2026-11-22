@@ -23,6 +23,15 @@ import { PROMPTS } from "./equality-run.mjs";
 const PUBLISHED = "https://hologram-technologies.github.io/prism-hologram-ai/app/";
 const args = process.argv.slice(2);
 const option = (name, fallback) => (args.includes(name) ? args[args.indexOf(name) + 1] : fallback);
+// --compare a.json b.json: equal when every prompt's ids, tokens and logit digest are.
+if (args[0] === "--compare") {
+  const { readFile } = await import("node:fs/promises");
+  const [a, b] = await Promise.all(args.slice(1, 3).map(async (f) => JSON.parse(await readFile(f, "utf8"))));
+  const rows = a.runs.map((r, i) => ({ prompt: r.prompt, tokensEqual: JSON.stringify(r.tokens) === JSON.stringify(b.runs?.[i]?.tokens), logitsEqual: r.logitsBlake3 === b.runs?.[i]?.logitsBlake3 }));
+  const equal = a.identity === b.identity && rows.every((r) => r.tokensEqual && r.logitsEqual);
+  console.log(JSON.stringify({ equal, modelLabelEqual: a.identity === b.identity, machines: [a.env?.userAgent, b.env?.userAgent], rows }));
+  process.exit(equal ? 0 : 1);
+}
 const out = args[0];
 const model = option("--model", "onnx-community/Qwen3-0.6B-ONNX");
 const tokens = Number(option("--tokens", "32"));
@@ -46,7 +55,11 @@ try {
     const session = await context.newCDPSession(page);
     await session.send("Storage.clearDataForOrigin", { origin: new URL(pageUrl).origin, storageTypes: "all" });
   }
+  // The service worker installs on the first visit; the reload is the
+  // cross-origin isolated return visit, where the helpers share memory.
   await page.goto(pageUrl, { waitUntil: "load" });
+  await page.evaluate(() => navigator.serviceWorker?.ready.then(() => true));
+  await page.reload({ waitUntil: "load" });
   const result = await page.evaluate(async ({ model, prompts, tokens }) => {
     const env = { userAgent: navigator.userAgent, hardwareConcurrency: navigator.hardwareConcurrency, crossOriginIsolated: globalThis.crossOriginIsolated };
     try {
