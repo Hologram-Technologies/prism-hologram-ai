@@ -655,3 +655,10 @@ Feature: kernel
     When lexlean verify checks Proofs.StageDecode in the gate
     Then feed_cut states feed m (feed m fed early) later equals feed m fed (joined early later) with m, early, fed and later all free
     And kernel_kn_98 requires that statement, proved by induction on early, not by evaluation
+
+  @KN-99 @build
+  Scenario: A model's pages stream into the decode step in chunks of any size and are admitted inside it: Engine.Stage.DecodeSession::guestStep feeds each page chunk into KN-60's BLAKE3 stream while the session admits, and admits a page only when the streamed digest is the one the request names, its phase then exactly KN-45's sessionPhase; for every model and state, two page chunks hash as the two joined (by KN-60's stream_cut), a chunk keeps an admitting session admitting, a page whose digest differs or whose address is not BLAKE3 fails the session, and the session is ready only with every page of the manifest; and a 64-byte page in chunks of 30 and 34 is admitted under BLAKE3's published digest and refused under it with one bit changed
+    Given the step in app/src/Engine/Stage/DecodeSession.lex.tex and its proofs in app/src/Proofs/StageDecodeSession.lex.tex
+    When lexlean verify checks Proofs.StageDecodeSession in the gate
+    Then page_chunks_compose, page_chunk_keeps_admitting, guest_refuses_unnamed_pages, guest_refuses_other_hashes, guest_ready_only_with_every_page and guest_admits_as_the_session hold for every model and state
+    And page_row_0 admits the 64-byte page under the digest kernel_kn_99 reads from KN-60's official vector, and page_row_1 fails the session under that digest with one bit changed

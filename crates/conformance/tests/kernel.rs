@@ -7294,3 +7294,97 @@ fn kernel_kn_98() {
         "feed is the step folded over the tokens"
     );
 }
+
+/// `KN-99`: A model's pages stream into the decode step in chunks of any size and are admitted inside it: Engine.Stage.DecodeSession::guestStep feeds each page chunk into KN-60's BLAKE3 stream while the session admits, and admits a page only when the streamed digest is the one the request names, its phase then exactly KN-45's sessionPhase; for every model and state, two page chunks hash as the two joined (by KN-60's stream_cut), a chunk keeps an admitting session admitting, a page whose digest differs or whose address is not BLAKE3 fails the session, and the session is ready only with every page of the manifest; and a 64-byte page in chunks of 30 and 34 is admitted under BLAKE3's published digest and refused under it with one bit changed
+#[test]
+fn kernel_kn_99() {
+    assert_proofs_are_gated();
+    let proofs = model("app/src/Proofs/StageDecodeSession.lex.tex");
+    for name in [
+        "page_chunks_compose",
+        "page_chunk_keeps_admitting",
+        "guest_refuses_unnamed_pages",
+        "guest_refuses_other_hashes",
+        "guest_ready_only_with_every_page",
+        "guest_admits_as_the_session",
+    ] {
+        assert!(
+            proofs.contains(&format!(
+                "
+  name: {name},
+"
+            )),
+            "{name} is the step's guarantee"
+        );
+    }
+    assert!(
+        declaration(&proofs, "page_chunks_compose").contains("Proofs.Stream::stream_cut"),
+        "page chunks compose by KN-60's stream_cut, not a second proof of it"
+    );
+    assert!(
+        declaration(&proofs, "guest_admits_as_the_session")
+            .contains("(Engine.Session::sessionPhase "),
+        "an admitted page's phase is KN-45's"
+    );
+    // The page's digest: KN-60's evaluated BLAKE3 vector for the same 64
+    // bytes, as eight little-endian words.
+    let stream = model("app/src/Proofs/Stream.lex.tex");
+    let hex = stream
+        .split("(Engine.Stream::pattern 0 64)))) = 0x")
+        .nth(1)
+        .and_then(|rest| rest.get(..128))
+        .expect("KN-60 evaluates the 64-byte official vector");
+    let ascii: Vec<u8> = (0..128)
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).expect("hex"))
+        .collect();
+    let bytes: Vec<u8> = (0..64)
+        .step_by(2)
+        .map(|i| {
+            u8::from_str_radix(std::str::from_utf8(&ascii[i..i + 2]).expect("ascii"), 16)
+                .expect("a hex digit pair")
+        })
+        .collect();
+    let digest = |words: &[u32]| {
+        let fields: Vec<String> = words
+            .iter()
+            .enumerate()
+            .map(|(i, w)| format!("h{i} := ({w} : UInt32)"))
+            .collect();
+        format!("(record Engine.Blake3::Digest {{{}}})", fields.join(", "))
+    };
+    let words: Vec<u32> = bytes
+        .chunks(4)
+        .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .collect();
+    let mut flipped = words.clone();
+    flipped[0] ^= 1;
+    let squeeze = |s: &str| s.split_whitespace().collect::<String>();
+    for (row, named, expected) in [
+        ("page_row_0", digest(&words), "run) admitted) = 1)"),
+        ("page_row_1", digest(&flipped), "run) phase) = 5)"),
+    ] {
+        let found = declaration(&proofs, row);
+        assert!(
+            found.contains("proof: reflexivity{}"),
+            "{row} must be evaluated by Lean:
+{found}"
+        );
+        assert!(
+            squeeze(found).contains(&squeeze(&format!("(pageThenAdmit {named}) {expected}"))),
+            "{row} must name the page by {named}:
+{found}"
+        );
+    }
+    let then = declaration(&proofs, "pageThenAdmit");
+    for part in [
+        "(Engine.Stream::pattern 0 30)",
+        "(Engine.Stream::pattern 30 34)",
+        "2 1651269995 25907 58 1",
+    ] {
+        assert!(
+            then.contains(part),
+            "the page is 64 bytes in two chunks, then admitted: {part}"
+        );
+    }
+}
