@@ -1175,3 +1175,9 @@ id = "KN-101"
 level = "build"
 suite = "kernel"
 statement = "The q4 group sums kernel is printed once for every shape: decision 48's kind 8 prints q4GroupSumsShaped, kind 1's tree with units and the row's codes read from a fifth buffer rather than written into the text, and Lean checks that the guest prints it exactly as renderKernel does, so the printer is proved for every units and width; the page reads it once and passes each product's shape in that buffer; Lean runs it at the fixture machine with shapes 2 by 64, 0 by 0 and 2 by 0 and gets kind 1's words for each, evaluated at those shapes and not for every input; kind 1's answers are unchanged"
+
+[[id]]
+id = "KN-102"
+level = "build"
+suite = "kernel"
+statement = "An embedding row's gather runs on WebGPU in integers only, as a kernel defined in LexLean: embeddingGather reads half token times hidden plus k of the table, two halves a word, and writes it exactly as binary32, a subnormal half normalised, exponent 31 read as an ordinary exponent and a zero as +0, as Engine.Stage.Embedding's halfRow does; decision 48 prints it as kernel 9, with the token and the row's width read from a shape buffer, Lean checks the guest prints it exactly as renderKernel does, and Lean runs it over two rows of a sixteen-half table (zeros, subnormals, the smallest and largest normals, infinity and a NaN pattern, both signs) and gets Engine.Stage.Embedding's halfRow of each, evaluated at those rows and not for every input"

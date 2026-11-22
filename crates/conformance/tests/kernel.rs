@@ -4898,7 +4898,7 @@ fn kernel_kn_49() {
             (q4(0, 0, 5, 128), "invalid request"),
             (q4(0, 0, 4, 128)[..16].to_vec(), "invalid request"),
             (
-                vec![48, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                vec![48, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
                 "invalid request",
             ),
             (
@@ -7548,7 +7548,7 @@ fn kernel_kn_101() {
                 "invalid request",
             ),
             (
-                vec![48, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                vec![48, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
                 "invalid request",
             ),
         ],
@@ -7558,5 +7558,81 @@ fn kernel_kn_101() {
     assert!(
         page.contains("sums: await printed(8, 0, 0)") && !page.contains("printed(1,"),
         "the page must read kind 8 once and no longer kind 1"
+    );
+}
+
+/// `KN-102`: An embedding row's gather runs on WebGPU in integers only, as a kernel defined in LexLean: embeddingGather reads half token times hidden plus k of the table, two halves a word, and writes it exactly as binary32, a subnormal half normalised, exponent 31 read as an ordinary exponent and a zero as +0, as Engine.Stage.Embedding's halfRow does; decision 48 prints it as kernel 9, with the token and the row's width read from a shape buffer, Lean checks the guest prints it exactly as renderKernel does, and Lean runs it over two rows of a sixteen-half table (zeros, subnormals, the smallest and largest normals, infinity and a NaN pattern, both signs) and gets Engine.Stage.Embedding's halfRow of each, evaluated at those rows and not for every input
+#[test]
+fn kernel_kn_102() {
+    assert_proofs_are_gated();
+    assert_pinned(
+        &model("app/src/Proofs/GpuCodeEmbedding.lex.tex"),
+        "embedding_gather_code_prints_tree",
+        "((Engine.Code::renderKernelC 3 10 (record Engine.Code::Pieces {p0 := (Engine.Code::embeddingGatherCode0), p1 := (Engine.Code::embeddingGatherCode1), p2 := (Engine.Code::embeddingGatherCode2), p3 := (Engine.Code::embeddingGatherCode3), p4 := (Engine.Code::embeddingGatherCode4), p5 := (Engine.Code::embeddingGatherCode5), p6 := (Engine.Code::embeddingGatherCode6), p7 := 0x, p8 := 0x, p9 := 0x, p10 := 0x, p11 := 0x, p12 := 0x, p13 := 0x, p14 := 0x, p15 := 0x, p16 := 0x, p17 := 0x, p18 := 0x, p19 := 0x, p20 := 0x, p21 := 0x, p22 := 0x, p23 := 0x, p24 := 0x, p25 := 0x, p26 := 0x, p27 := 0x, p28 := 0x, p29 := 0x, p30 := 0x, p31 := 0x}) 0x) = (Engine.Gpu::renderKernel 3 10 (Engine.Gpu::embeddingGather)))",
+        "Quot.sound, propext",
+    );
+    assert_pinned(
+        &model("app/src/Proofs/GpuEmbedding.lex.tex"),
+        "embedding_gather_matches_stage_0",
+        "((Engine.Gpu::nthBuffer (project (Engine.GpuRun::runAll 60 (fun (m : Engine.Gpu::Machine) (e : Engine.Gpu::Expr) => (Engine.Gpu::eval m e)) 8 (Engine.Gpu::embeddingMachine (cons 2147483648 (cons 67043329 (cons 67141633 (cons 3154131968 (cons 2080406527 (cons 4227890688 (cons 33568085 (cons 305447496 (nil Nat))))))))) 0 8) (Engine.Gpu::embeddingGather)) buffers) 2) = (Engine.Stage.Embedding::halfRow (cons 2147483648 (cons 67043329 (cons 67141633 (cons 3154131968 (cons 2080406527 (cons 4227890688 (cons 33568085 (cons 305447496 (nil Nat))))))))) 0 8))",
+        "",
+    );
+    assert_pinned(
+        &model("app/src/Proofs/GpuEmbedding.lex.tex"),
+        "embedding_gather_matches_stage_1",
+        "((Engine.Gpu::nthBuffer (project (Engine.GpuRun::runAll 60 (fun (m : Engine.Gpu::Machine) (e : Engine.Gpu::Expr) => (Engine.Gpu::eval m e)) 8 (Engine.Gpu::embeddingMachine (cons 2147483648 (cons 67043329 (cons 67141633 (cons 3154131968 (cons 2080406527 (cons 4227890688 (cons 33568085 (cons 305447496 (nil Nat))))))))) 1 8) (Engine.Gpu::embeddingGather)) buffers) 2) = (Engine.Stage.Embedding::halfRow (cons 2147483648 (cons 67043329 (cons 67141633 (cons 3154131968 (cons 2080406527 (cons 4227890688 (cons 33568085 (cons 305447496 (nil Nat))))))))) 1 8))",
+        "",
+    );
+    let gpu = model("app/src/Engine/Gpu.lex.tex");
+    let found = declaration(&gpu, "embeddingGather");
+    assert!(
+        found.contains("parameters: []") && found.contains("result: Stmt"),
+        "embeddingGather must be one kernel tree:\n{found}"
+    );
+    let render = model("app/src/Kernel/Render.lex.tex");
+    let render = declaration(&render, "renderText");
+    assert!(
+        render.contains("(if ((Kernel.Wire::fieldAt value 1 1) =? 9) then (Engine.Code::renderKernelC 3 10 (record Engine.Code::Pieces {p0 := (Engine.Code::embeddingGatherCode0)"),
+        "decision 48 must print embeddingGather's checked code as kernel 9:\n{render}"
+    );
+    let claims: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(root().join("crates/conformance/tests/kernel/claims/048.json"))
+            .expect("the claims the crates make of the kernel"),
+    )
+    .expect("048.json is JSON");
+    let mut text = String::new();
+    for piece in 0u8.. {
+        let request: String = [48u8, 9, 0, piece, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let answer = claims["claims"]
+            .as_array()
+            .expect("a list of claims")
+            .iter()
+            .find(|one| one["request"].as_str() == Some(request.as_str()))
+            .and_then(|one| one["answer"].as_str())
+            .unwrap_or_else(|| panic!("no claim for decision 48's {request}"));
+        if answer.is_empty() {
+            break;
+        }
+        text.push_str(answer);
+    }
+    assert!(
+        !text.is_empty() && !text.contains("f32") && !text.contains("f16"),
+        "embeddingGather must be integers only:\n{text}"
+    );
+    assert_claimed(
+        48,
+        &[
+            (
+                vec![48, 9, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                "invalid request",
+            ),
+            (
+                vec![48, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0],
+                "invalid request",
+            ),
+        ],
     );
 }
