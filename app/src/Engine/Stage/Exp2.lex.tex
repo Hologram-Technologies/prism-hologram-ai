@@ -117,46 +117,46 @@ definition{
 }
 
 definition{
-  name: entry,
+  name: exp2Entry,
   parameters: [fraction : Nat],
   result: Nat,
   body: (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below fraction 128) (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below fraction 64) (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below fraction 32) (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below fraction 16) (entryBlock0 fraction) (entryBlock1 fraction)) (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below fraction 48) (entryBlock2 fraction) (entryBlock3 fraction))) (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below fraction 96) (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below fraction 80) (entryBlock4 fraction) (entryBlock5 fraction)) (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below fraction 112) (entryBlock6 fraction) (entryBlock7 fraction)))) (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below fraction 192) (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below fraction 160) (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below fraction 144) (entryBlock8 fraction) (entryBlock9 fraction)) (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below fraction 176) (entryBlock10 fraction) (entryBlock11 fraction))) (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below fraction 224) (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below fraction 208) (entryBlock12 fraction) (entryBlock13 fraction)) (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below fraction 240) (entryBlock14 fraction) (entryBlock15 fraction)))))
 }
 
 definition{
-  name: pow2,
+  name: exp2Pow2,
   parameters: [shift : Nat],
   result: Nat,
-  body: (match shift | Nat.zero => 1 | Nat.succ rest => (prim multiply 2 (pow2 rest) : Nat)),
+  body: (match shift | Nat.zero => 1 | Nat.succ rest => (prim multiply 2 (exp2Pow2 rest) : Nat)),
   recursive_argument: shift
 }
 
 definition{
-  name: roundUp,
+  name: exp2RoundUp,
   parameters: [quotient : Nat, rest : Nat, half : Nat],
   result: Nat,
   body: (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below half rest) 1 (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below rest half) 0 (prim remainder quotient 2 0 : Nat)))
 }
 
 definition{
-  name: roundShift,
+  name: exp2RoundShift,
   parameters: [value : Nat, shift : Nat],
   result: Nat,
-  body: ((prim quotient value (pow2 shift) 0 : Nat) + (roundUp (prim quotient value (pow2 shift) 0 : Nat) (prim remainder value (pow2 shift) 0 : Nat) (prim quotient (pow2 shift) 2 0 : Nat)))
+  body: ((prim quotient value (exp2Pow2 shift) 0 : Nat) + (exp2RoundUp (prim quotient value (exp2Pow2 shift) 0 : Nat) (prim remainder value (exp2Pow2 shift) 0 : Nat) (prim quotient (exp2Pow2 shift) 2 0 : Nat)))
 }
 
 definition{
-  name: shifted,
+  name: exp2Shifted,
   parameters: [value : Nat, shift : Nat],
   result: Nat,
-  body: (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below 0 shift) (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below 32 shift) 0 (roundShift value shift)) value)
+  body: (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below 0 shift) (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below 32 shift) 0 (exp2RoundShift value shift)) value)
 }
 
 definition{
-  name: exp2Neg,
+  name: exp2Exp2Neg,
   parameters: [distance : Nat],
   result: Nat,
-  body: (shifted (entry (prim remainder distance 256 0 : Nat)) (prim quotient distance 256 0 : Nat))
+  body: (exp2Shifted (exp2Entry (prim remainder distance 256 0 : Nat)) (prim quotient distance 256 0 : Nat))
 }
 \end{semanticmodule}
 \end{lexlean}

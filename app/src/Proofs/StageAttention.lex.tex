@@ -19,8 +19,8 @@ theorem{
 theorem{
   name: attention_min_at_most,
   parameters: [m : Nat, c : Nat],
-  statement: ((Engine.Stage.Attention::minOf m c) <= c),
-  proof: linear_arithmetic{definitions: [Engine.Stage.Attention::minOf]},
+  statement: ((Engine.Stage.Attention::attentionMinOf m c) <= c),
+  proof: linear_arithmetic{definitions: [Engine.Stage.Attention::attentionMinOf]},
   axioms: [Quot.sound, propext]
 }
 
@@ -28,14 +28,14 @@ theorem{
   name: attention_below_given,
   parameters: [x : Nat],
   statement: ((x <= 9223372036854775807) -> (x < 18446744073709551616)),
-  proof: linear_arithmetic{definitions: [Engine.Stage.Attention::minOf]},
+  proof: linear_arithmetic{definitions: [Engine.Stage.Attention::attentionMinOf]},
   axioms: [Quot.sound, propext]
 }
 
 theorem{
   name: attention_clamp_below,
   parameters: [m : Nat],
-  statement: ((Engine.Stage.Attention::minOf m 9223372036854775807) < 18446744073709551616),
+  statement: ((Engine.Stage.Attention::attentionMinOf m 9223372036854775807) < 18446744073709551616),
   proof: simplify{definitions: [attention_below_given, attention_min_at_most]},
   axioms: [Quot.sound, propext]
 }
@@ -44,7 +44,7 @@ theorem{
   name: attention_remainder_below,
   parameters: [a : Nat],
   statement: ((prim remainder a 18446744073709551616 0 : Nat) < 18446744073709551616),
-  proof: linear_arithmetic{definitions: [Engine.Stage.Attention::minOf]},
+  proof: linear_arithmetic{definitions: [Engine.Stage.Attention::attentionMinOf]},
   axioms: [Quot.sound, propext]
 }
 
@@ -113,17 +113,23 @@ theorem{
 theorem{
   name: attention_share_count,
   parameters: [words : (List Nat), top : Nat, total : Nat, i : Nat, n : Nat],
-  statement: ((Engine.Stage.Greedy::size (Engine.Stage.Softmax::runFrom words top total i n)) = n),
+  statement: ((Engine.Stage.Greedy::greedySize (Engine.Stage.Softmax::softmaxRunFrom words top total i n)) = n),
   proof: induction{
     branches: [
       {
-        proof: simplify{definitions: [Engine.Stage.Greedy::size, Engine.Stage.Softmax::runFrom]},
+        proof: simplify{
+          definitions: [Engine.Stage.Greedy::greedySize, Engine.Stage.Softmax::softmaxRunFrom]
+        },
         binders: [],
         constructor: zero
       },
       {
         proof: simplify{
-          definitions: [hypothesis, Engine.Stage.Greedy::size, Engine.Stage.Softmax::runFrom]
+          definitions: [
+            hypothesis,
+            Engine.Stage.Greedy::greedySize,
+            Engine.Stage.Softmax::softmaxRunFrom
+          ]
         },
         binders: [rest, hypothesis],
         constructor: succ
@@ -138,13 +144,13 @@ theorem{
 theorem{
   name: attention_weights_count,
   parameters: [scores : (List Nat), root : Nat, count : Nat],
-  statement: ((Engine.Stage.Greedy::size (Engine.Stage.Attention::weights scores root count)) = count),
+  statement: ((Engine.Stage.Greedy::greedySize (Engine.Stage.Attention::weights scores root count)) = count),
   proof: simplify{
     definitions: [
       attention_share_count,
       Engine.Stage.Attention::weights,
-      Engine.Stage.Softmax::run,
-      Engine.Stage.Softmax::runAt
+      Engine.Stage.Softmax::runAt,
+      Engine.Stage.Softmax::softmaxRun
     ]
   },
   axioms: [propext]
@@ -153,7 +159,7 @@ theorem{
 theorem{
   name: attention_scores_reference,
   parameters: [],
-  statement: ((cons (Engine.Stage.Attention::scoreAt (cons 1065353216 (cons 1073741824 (nil Nat))) (cons 1077936128 (cons 3204448256 (nil Nat))) 0 0 2) (cons (Engine.Stage.Attention::scoreAt (cons 1065353216 (cons 897581056 (nil Nat))) (cons 1065353216 (cons 1027604480 (nil Nat))) 0 0 2) (cons (Engine.Stage.Attention::scoreAt (cons 1 (cons 1 (nil Nat))) (cons 1 (cons 2376221280 (nil Nat))) 0 0 2) (nil Nat)))) = (cons 1073741824 (cons 1065353216 (cons 2147483648 (nil Nat))))),
+  statement: ((cons (Engine.Stage.Attention::attentionScoreAt (cons 1065353216 (cons 1073741824 (nil Nat))) (cons 1077936128 (cons 3204448256 (nil Nat))) 0 0 2) (cons (Engine.Stage.Attention::attentionScoreAt (cons 1065353216 (cons 897581056 (nil Nat))) (cons 1065353216 (cons 1027604480 (nil Nat))) 0 0 2) (cons (Engine.Stage.Attention::attentionScoreAt (cons 1 (cons 1 (nil Nat))) (cons 1 (cons 2376221280 (nil Nat))) 0 0 2) (nil Nat)))) = (cons 1073741824 (cons 1065353216 (cons 2147483648 (nil Nat))))),
   proof: reflexivity{},
   axioms: []
 }
@@ -161,10 +167,10 @@ theorem{
 theorem{
   name: attention_score_is_word,
   parameters: [queries : (List Nat), keys : (List Nat), qBase : Nat, kBase : Nat, headDim : Nat],
-  statement: ((Engine.Stage.Attention::scoreAt queries keys qBase kBase headDim) <= 4286578688),
+  statement: ((Engine.Stage.Attention::attentionScoreAt queries keys qBase kBase headDim) <= 4286578688),
   proof: simplify{
     definitions: [
-      Engine.Stage.Attention::scoreAt,
+      Engine.Stage.Attention::attentionScoreAt,
       Engine.Stage.Attention::signedRound,
       Proofs.StageBinary32::binary32_round_is_word
     ]
@@ -206,17 +212,23 @@ theorem{
     j : Nat,
     n : Nat
   ],
-  statement: ((Engine.Stage.Greedy::size (Engine.Stage.Attention::outFrom shares values kv kvHeads headDim seen j n)) = n),
+  statement: ((Engine.Stage.Greedy::greedySize (Engine.Stage.Attention::attentionOutFrom shares values kv kvHeads headDim seen j n)) = n),
   proof: induction{
     branches: [
       {
-        proof: simplify{definitions: [Engine.Stage.Attention::outFrom, Engine.Stage.Greedy::size]},
+        proof: simplify{
+          definitions: [Engine.Stage.Attention::attentionOutFrom, Engine.Stage.Greedy::greedySize]
+        },
         binders: [],
         constructor: zero
       },
       {
         proof: simplify{
-          definitions: [hypothesis, Engine.Stage.Attention::outFrom, Engine.Stage.Greedy::size]
+          definitions: [
+            hypothesis,
+            Engine.Stage.Attention::attentionOutFrom,
+            Engine.Stage.Greedy::greedySize
+          ]
         },
         binders: [rest, hypothesis],
         constructor: succ
@@ -241,7 +253,7 @@ theorem{
     seen : Nat,
     root : Nat
   ],
-  statement: ((Engine.Stage.Greedy::size (Engine.Stage.Attention::attend queries keys values hq group kvHeads headDim seen root)) = headDim),
+  statement: ((Engine.Stage.Greedy::greedySize (Engine.Stage.Attention::attend queries keys values hq group kvHeads headDim seen root)) = headDim),
   proof: simplify{definitions: [attention_out_count, Engine.Stage.Attention::attend]},
   axioms: [propext]
 }

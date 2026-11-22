@@ -1,0 +1,184 @@
+\begin{lexlean}{Engine.Stage.Decode}
+\useglossary{lexlean.std.bool@1.2.0}
+\useglossary{lexlean.std.nat@1.2.0}
+\useglossary{prism.arch@1.0.0}
+\importmodule{Engine.Session}
+\importmodule{Engine.Stage.Embedding}
+\importmodule{Engine.Stage.Greedy}
+\importmodule{Engine.Stage.Head}
+\importmodule{Engine.Stage.Layer}
+\importmodule{Engine.Stage.Norm}
+\title{Natural numbers}
+\begin{semanticmodule}
+structure{
+  name: Model,
+  type_parameters: [],
+  parameters: [],
+  fields: [
+    {name: shape, type: Engine.Stage.Layer::Shape},
+    {name: vocab, type: Nat},
+    {name: dense, type: Nat},
+    {name: embedding, type: (List Nat)},
+    {name: layers, type: (List Engine.Stage.Layer::Weights)},
+    {name: finalNorm, type: (List Nat)}
+  ]
+}
+
+structure{
+  name: Fed,
+  type_parameters: [],
+  parameters: [],
+  fields: [
+    {name: row, type: (List Nat)},
+    {name: caches, type: (List Engine.Stage.Layer::Cache)},
+    {name: position, type: Nat}
+  ]
+}
+
+structure{
+  name: Run,
+  type_parameters: [],
+  parameters: [],
+  fields: [
+    {name: phase, type: Nat},
+    {name: admitted, type: Nat},
+    {name: pages, type: Nat},
+    {name: capacity, type: Nat},
+    {name: last, type: Nat},
+    {name: fed, type: Fed}
+  ]
+}
+
+definition{
+  name: firstCache,
+  parameters: [caches : (List Engine.Stage.Layer::Cache)],
+  result: Engine.Stage.Layer::Cache,
+  body: (match caches
+    | List.nil => (record Engine.Stage.Layer::Cache {keys := (nil Nat), values := (nil Nat)})
+    | List.cons c rest => c)
+}
+
+definition{
+  name: laterCaches,
+  parameters: [caches : (List Engine.Stage.Layer::Cache)],
+  result: (List Engine.Stage.Layer::Cache),
+  body: (match caches | List.nil => (nil Engine.Stage.Layer::Cache) | List.cons c rest => rest)
+}
+
+definition{
+  name: throughRow,
+  parameters: [
+    layers : (List Engine.Stage.Layer::Weights),
+    caches : (List Engine.Stage.Layer::Cache),
+    s : Engine.Stage.Layer::Shape,
+    x : (List Nat),
+    position : Nat
+  ],
+  result: (List Nat),
+  body: (match layers
+    | List.nil => x
+    | List.cons w rest => (throughRow rest (laterCaches caches) s (Engine.Stage.Layer::layerRow w s (firstCache caches) x position) position)),
+  recursive_argument: layers
+}
+
+definition{
+  name: throughCaches,
+  parameters: [
+    layers : (List Engine.Stage.Layer::Weights),
+    caches : (List Engine.Stage.Layer::Cache),
+    s : Engine.Stage.Layer::Shape,
+    x : (List Nat),
+    position : Nat
+  ],
+  result: (List Engine.Stage.Layer::Cache),
+  body: (match layers
+    | List.nil => (nil Engine.Stage.Layer::Cache)
+    | List.cons w rest => (cons (Engine.Stage.Layer::cached w s (firstCache caches) x position) (throughCaches rest (laterCaches caches) s (Engine.Stage.Layer::layerRow w s (firstCache caches) x position) position))),
+  recursive_argument: layers
+}
+
+definition{
+  name: embed,
+  parameters: [m : Model, token : Nat],
+  result: (List Nat),
+  body: (match (project m dense)
+    | Nat.zero => (Engine.Stage.Embedding::halfRow (project m embedding) token (project (project m shape) hidden))
+    | Nat.succ other => (Engine.Stage.Embedding::singleRow (project m embedding) token (project (project m shape) hidden)))
+}
+
+definition{
+  name: stepFed,
+  parameters: [m : Model, fed : Fed, token : Nat],
+  result: Fed,
+  body: (record Fed {row := (throughRow (project m layers) (project fed caches) (project m shape) (embed m token) (project fed position)), caches := (throughCaches (project m layers) (project fed caches) (project m shape) (embed m token) (project fed position)), position := ((project fed position) + 1)})
+}
+
+definition{
+  name: decodeFeed,
+  parameters: [m : Model, fed : Fed, tokens : (List Nat)],
+  result: Fed,
+  body: (match tokens
+    | List.nil => fed
+    | List.cons token rest => (decodeFeed m (stepFed m fed token) rest)),
+  recursive_argument: tokens
+}
+
+definition{
+  name: logits,
+  parameters: [m : Model, fed : Fed],
+  result: (List Nat),
+  body: (Engine.Stage.Head::head (Engine.Stage.Norm::normRow (project fed row) (project m dense) (project m finalNorm) (project (project m shape) hidden) (project (project m shape) epsilon)) (project m dense) (project m embedding) (project (project m shape) hidden) (project m vocab))
+}
+
+definition{
+  name: next,
+  parameters: [m : Model, fed : Fed],
+  result: Nat,
+  body: (Engine.Stage.Greedy::greedy (logits m fed))
+}
+
+definition{
+  name: fresh,
+  parameters: [],
+  result: Fed,
+  body: (record Fed {row := (nil Nat), caches := (nil Engine.Stage.Layer::Cache), position := 0})
+}
+
+definition{
+  name: countOf,
+  parameters: [kind : Nat, a : Nat, tokens : (List Nat)],
+  result: Nat,
+  body: (if (kind =? 3) then (Engine.Stage.Greedy::greedySize tokens) else a)
+}
+
+definition{
+  name: fedAfter,
+  parameters: [m : Model, r : Run, kind : Nat, a : Nat, b : Nat, tokens : (List Nat)],
+  result: Fed,
+  body: (if (((project r phase) =? 4) || ((project r phase) =? 5)) then (project r fed) else (if (kind =? 1) then (if (Engine.Session::opens (project r phase) a b) then (fresh) else (project r fed)) else (if (kind =? 3) then (if (Engine.Session::prompts (project r phase) (project (project r fed) position) (project r capacity) (Engine.Stage.Greedy::greedySize tokens)) then (decodeFeed m (project r fed) tokens) else (project r fed)) else (if (kind =? 4) then (if (Engine.Session::generates (project r phase) (project (project r fed) position) (project r capacity) a b) then (stepFed m (project r fed) (next m (project r fed))) else (project r fed)) else (project r fed)))))
+}
+
+definition{
+  name: lastAfter,
+  parameters: [m : Model, r : Run, kind : Nat, a : Nat, b : Nat],
+  result: Nat,
+  body: (if (((project r phase) =? 4) || ((project r phase) =? 5)) then (project r last) else (if (kind =? 4) then (if (Engine.Session::generates (project r phase) (project (project r fed) position) (project r capacity) a b) then (next m (project r fed)) else (project r last)) else (project r last)))
+}
+
+definition{
+  name: sessionStep,
+  parameters: [
+    m : Model,
+    r : Run,
+    kind : Nat,
+    a : Nat,
+    b : Nat,
+    c : Nat,
+    d : Nat,
+    tokens : (List Nat)
+  ],
+  result: Run,
+  body: (record Run {phase := (Engine.Session::sessionPhase (project r phase) (project r admitted) (project r pages) (project (project r fed) position) (project r capacity) kind (countOf kind a tokens) b c d), admitted := (Engine.Session::sessionAdmitted (project r phase) (project r admitted) (project r pages) kind a b c d), pages := (Engine.Session::sessionPages (project r phase) (project r pages) kind a b), capacity := (Engine.Session::sessionCapacity (project r phase) (project r capacity) kind a b), last := (lastAfter m r kind a b), fed := (fedAfter m r kind a b tokens)})
+}
+\end{semanticmodule}
+\end{lexlean}

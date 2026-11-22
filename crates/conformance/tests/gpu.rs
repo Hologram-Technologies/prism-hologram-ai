@@ -723,7 +723,11 @@ fn gpu_gp_25() {
         "export async function pipeline(task, model, options = {}) {",
         "const code = TASKS[task] ?? 255;",
         "new Uint8Array([24, code, PRECISIONS[name], 0, 0])",
-        "const generate = turner({ engine, module, ask, stops, chat, identity, promised, device: on, adapter: engine.gpu?.adapter ?? null });",
+        // The turn exists before the model does, so a prompt sent while the
+        // model arrives can be framed and budgeted (GP-70); the engine, stops,
+        // template and receipt's identity join the session when the load ends.
+        "const generate = turner(session);",
+        "Object.assign(session, { engine, stops, chat, identity, promised, device: on, adapter: engine.gpu?.adapter ?? null });",
         "export function turner(session) {",
     ] {
         assert!(
@@ -1630,7 +1634,7 @@ fn gpu_gp_52() {
     );
     pinned(
         "site/app/engine/loader.mjs",
-        &["product: (number, at, len, out, cap) => (products ? products(number, at, len, out, cap) : 1),"],
+        &["product: (number, at, len, out, cap) => (products ? products(number, u(at), u(len), u(out), u(cap)) : 1),"],
     );
     pinned(
         "crates/wasm/src/lib.rs",
@@ -1677,7 +1681,8 @@ fn gpu_gp_56() {
         "site/app/engine/integer-gpu.mjs",
         &[
             "request[0] = 48;",
-            "return { quantise: await printed(3, 0, 0), sums, accumulate: await printed(4, 0, 0), finish: await printed(5, 0, 0), dense: await printed(6, 0, 0) };",
+            "return { quantise: await printed(3, 0, 0), sums: await printed(8, 0, 0), accumulate: await printed(4, 0, 0), finish: await printed(5, 0, 0), dense: await printed(6, 0, 0) };",
+            "await step(kernels.sums, s.rows * units, [shared.codes, codes, empty(1), sums, buffer(new Uint32Array([units, s.columns]))]),",
             "export const onGpu = (s) => (s.kind === 1 && s.block === 32 && s.scaleKind === 2 && s.packed === 0 && s.start === 0 && PRINTED.includes(s.columns))",
             "|| (s.kind === 2 && s.start === 0 && s.columns % 32 === 0 && s.columns <= DENSE_WIDTH);",
             "export const DENSE_WIDTH = 2048;",
@@ -1840,4 +1845,144 @@ fn gpu_gp_60() {
             "fail(`probe: a layer past the model was ${k.probeOut?.verdict}`);",
         ],
     );
+}
+
+/// `GP-70`: A prompt sent while the model is still arriving runs as it arrives: the page takes it during the load, frames it and asks its budget of the kernel (decision 9) at once, opens the engine's worker once the embedding and the first layer are in, hands it each tensor as the importer admits it (EN-111) and the prompt goes through each layer as soon as that layer is held (EN-110, EN-112); the device is decision 22's before any of the model is computed; the first token is made only after the whole file's BLAKE3 and decision 28, on the module, and WebGPU takes the turn's products after it when the kernel chose it; on WebGPU and on the CPU the tokens are the reference's
+#[test]
+fn gpu_gp_70() {
+    // EN-110 to EN-112 prove the module's layer-at-a-time prefill gives
+    // step's bits; the journey sends a prompt before the model arrives and
+    // holds its tokens to the reference on WebGPU and on the CPU. This reads
+    // that the pieces between are in place and that the journey checks them.
+    let read = |path: &str| {
+        std::fs::read_to_string(root().join(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
+    };
+    let pinned = |path: &str, wanted: &[&str]| {
+        let text = read(path);
+        for one in wanted {
+            assert!(text.contains(one), "{path} no longer has `{one}`");
+        }
+    };
+    pinned(
+        "site/app/engine/onnx-load.mjs",
+        &["const lines = text.decode(m.call(\"onnx_so_far\")).split(\"\\n\").filter(Boolean);"],
+    );
+    pinned(
+        "site/app/engine/integer.mjs",
+        &[
+            "while (prompt && ran < layers) ran = word(m.call(\"decode_prefill_layer\", layers));",
+            "m.callWith(\"decode_prefill\", new Uint8Array(new Uint32Array(ids).buffer));",
+            "const said = m.call(\"decode_prefill_finish\");",
+        ],
+    );
+    pinned(
+        "site/app/engine/pipeline.mjs",
+        &[
+            "session.engine = await startStreamingEngine({ module, config: session.configText, rope, capacity: CAPACITY, held, tensors: fresh, gpu: session.kernels });",
+            "adding = adding.then(() => session.engine.add(more, now));",
+            "on = await deviceFor({ d: config.hidden_size, heads, hd, ff: config.intermediate_size, largest });",
+            "const budget = await budgetOf(prompt, max_new_tokens);",
+            "if (session.kernels && !session.pending) await session.engine.attach(session.kernels);",
+        ],
+    );
+    pinned(
+        "site/app/app.mjs",
+        &["early = $(\"prompt\").value.trim() || $(\"prompt\").placeholder;"],
+    );
+    pinned(
+        "crates/conformance/tests/gpu/journey.mjs",
+        &[
+            "results.early[name] = await onnxVisit(context, { variant: \"again\", before, isolate: !noGpu, early: true });",
+            "answered(`early ${name}`, run);",
+            "fail(`early ${name}: the prompt sent during the load was answered as a turn after it, not run as the model arrived`);",
+        ],
+    );
+}
+
+/// `GP-61`: The page reads every address the module gives it as an unsigned 32-bit number: its answer's address and length, the address it allocates, and the addresses it passes when it asks for a product or a kernel answer; so a model whose weights take the module past 2 GiB of memory, as Llama 3.2 1B's do, is read at the right bytes and its products reach WebGPU, where read signed its slices were other bytes and the WebGPU worker refused them
+#[test]
+fn gpu_gp_61() {
+    // Found on 2026-11-21 by row 15 on the published page: Llama 3.2 1B on
+    // WebGPU stopped at "the WebGPU worker did not open: slices_hold:
+    // WrongSize", its weights and their slices past 2 GiB of the module's
+    // memory, while Qwen3-0.6B, half its size, passed.
+    let result = node("crates/conformance/tests/gpu/addresses.mjs", &[]);
+    assert_eq!(
+        result["answer"],
+        serde_json::json!([]),
+        "an answer past 2 GiB was read at other bytes: {result}"
+    );
+    assert_eq!(
+        result["asked"],
+        serde_json::json!({"number": 3, "at": 2_147_483_680u64, "len": 16, "out": 4_294_967_280u64, "cap": 8}),
+        "a product's addresses past 2 GiB reached the page signed: {result}"
+    );
+}
+
+/// `GP-71`: A prompt sent while the model arrives runs its layers on WebGPU as they arrive: when decision 22 chose WebGPU, the page reads the printed kernels before the engine opens, the streamed engine's worker opens WebGPU with the layers held so far and the head, and each later layer's seven products are placed on WebGPU (EN-113) before that layer runs; the first token and the turn are the reference's
+#[test]
+fn gpu_gp_71() {
+    // EN-113 proves a layer's slices are decode_slices' records of its
+    // numbers; the journey runs an early turn on WebGPU and checks WebGPU
+    // held products when the load ended. This reads the pieces between.
+    let read = |path: &str| {
+        std::fs::read_to_string(root().join(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
+    };
+    let pinned = |path: &str, wanted: &[&str]| {
+        let text = read(path);
+        for one in wanted {
+            assert!(text.contains(one), "{path} no longer has `{one}`");
+        }
+    };
+    pinned(
+        "site/app/engine/integer-gpu.mjs",
+        &[
+            "const slices = m.call(\"decode_slices_of\", first, count, held);",
+            "await place(data.more);",
+        ],
+    );
+    pinned(
+        "site/app/engine/integer.mjs",
+        &["if (now > layers) await onHeld(layers, now);"],
+    );
+    pinned(
+        "site/app/engine/integer-worker.mjs",
+        &[
+            "if (streamedGpu) await streamedGpu.more(7 * before, 7 * (now - before), now);",
+            "streamedGpu = data.gpu ? await useGpu(module, data.gpu, engine.sizes) : null;",
+        ],
+    );
+    pinned(
+        "site/app/engine/pipeline.mjs",
+        &["if (on === \"webgpu\") session.kernels = await printedKernels((request) => kernel.dispatch(request));"],
+    );
+    pinned(
+        "crates/conformance/tests/gpu/journey.mjs",
+        &["fail(`early webgpu: WebGPU held no product when the load ended, so the layers ran on the module`);"],
+    );
+}
+
+/// `GP-33`: On a cross-origin-isolated page the integer engine gives the same integers on WebGPU as on the CPU over 256 tokens of each of three prompts: for GP-19's export with no stop id named, so each turn runs to its budget, every one of the 768 tokens on WebGPU, with every product there, is the CPU's, each turn's output label (the BLAKE3 of its tokens' bytes) is the CPU's, and the last layer's residual at the last position, probed by decision 32 as an exact replay, has the CPU's BLAKE3
+#[test]
+fn gpu_gp_33() {
+    // The journey runs the integer engine to 256 tokens of three prompts on
+    // WebGPU and on the CPU; this reads that it does, and compares what it says.
+    let journey = std::fs::read_to_string(root().join("crates/conformance/tests/gpu/journey.mjs"))
+        .expect("the page journey");
+    for one in [
+        "const GP33_PROMPTS = [\"hi\", \"What is two plus two?\", \"Name three colours.\"];",
+        "delete config.eos_token_id;",
+        "[\"generation_config.json\", Buffer.from(\"{}\")]",
+        "endless: { files: endless(onnx.files) },",
+        "const generate = await pipeline(\"text-generation\", repo, { index: \"/onnx/endless/index\", checks: checklist(), device });",
+        "const out = await generate(text, { max_new_tokens: 256 });",
+        "if (t.tokens.length !== 256) fail(`cpu = gpu ${device}: prompt ${i} gave ${t.tokens.length} tokens, not 256`);",
+        "fail(`cpu = gpu webgpu: WebGPU held ${one.gpu?.products} products and the module ${one.gpu?.cpu}, expected all ${7 * layers + 1}`)",
+        "fail(`cpu = gpu: prompt ${i}'s tokens differ from step ${d}: WebGPU ${t.tokens[d]}, the CPU ${c[i]?.tokens[d]}`)",
+        "fail(`cpu = gpu: prompt ${i}'s output label on WebGPU ${t.output} is not the CPU's ${c[i]?.output}`)",
+        "fail(`cpu = gpu: prompt ${i}'s last residual on WebGPU ${t.probe.label} is not the CPU's ${c[i]?.probe.label}`)",
+        "fail(\"cpu = gpu: two prompts gave the same tokens, so the prompts were not what ran\")",
+    ] {
+        assert!(journey.contains(one), "journey.mjs no longer has `{one}`");
+    }
 }

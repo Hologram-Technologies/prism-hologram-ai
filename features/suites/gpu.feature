@@ -227,6 +227,14 @@ Feature: gpu
     And all three turns' sixteen tokens are the reference's, and WebGPU's are the CPU's
     And a first visit, not isolated, runs on the CPU
 
+  @GP-70 @build
+  Scenario: A prompt sent while the model is still arriving runs as it arrives: the page takes it during the load, frames it and asks its budget of the kernel (decision 9) at once, opens the engine's worker once the embedding and the first layer are in, hands it each tensor as the importer admits it (EN-111) and the prompt goes through each layer as soon as that layer is held (EN-110, EN-112); the device is decision 22's before any of the model is computed; the first token is made only after the whole file's BLAKE3 and decision 28, on the module, and WebGPU takes the turn's products after it when the kernel chose it; on WebGPU and on the CPU the tokens are the reference's
+    Given the engine page and GP-19's Qwen3-shaped ONNX export, on a cross-origin-isolated page and on one with no WebGPU
+    When `just page-journey` clicks Load and sends "hi" in the same task, before any byte of the model has arrived
+    Then the turn is answered as the early one, its layers run as the model arrived
+    And its sixteen tokens are the reference's, on WebGPU and on the CPU
+    And the time from the click on Load to the first token is recorded
+
   @GP-58 @build
   Scenario: Every answer carries a receipt named by BLAKE3: the model's label, the BLAKE3 of the graph, data and config files that decide its answers as the hub's record names them; the input's ids and budget and their label; the output's label, the BLAKE3 of its token ids; and the reproducibility class the kernel gave the run (decision 30), everywhere for the integer engine; on the CPU and on WebGPU one model, one input and one output give the same three labels, byte for byte
     Given GP-19's Qwen3-shaped ONNX export on a cross-origin-isolated page
@@ -247,3 +255,24 @@ Feature: gpu
     When `just page-journey` opens it at layer 1, two positions past the prompt, on the CPU and on WebGPU, its attention output there, and a layer past the model's
     Then the kernel answers exact replay, and the residual read on both devices has one BLAKE3 and the residual stream's width
     And attention's output is other bits, and the layer past the model is out of range
+
+  @GP-71 @build
+  Scenario: A prompt sent while the model arrives runs its layers on WebGPU as they arrive: when decision 22 chose WebGPU, the page reads the printed kernels before the engine opens, the streamed engine's worker opens WebGPU with the layers held so far and the head, and each later layer's seven products are placed on WebGPU (EN-113) before that layer runs; the first token and the turn are the reference's
+    Given the engine page on a cross-origin-isolated page and GP-19's Qwen3-shaped ONNX export
+    When `just page-journey` sends "hi" in the same task as the click on Load
+    Then WebGPU holds the streamed engine's products when the load ends
+    And the sixteen tokens are the reference's
+
+  @GP-61 @build
+  Scenario: The page reads every address the module gives it as an unsigned 32-bit number: its answer's address and length, the address it allocates, and the addresses it passes when it asks for a product or a kernel answer; so a model whose weights take the module past 2 GiB of memory, as Llama 3.2 1B's do, is read at the right bytes and its products reach WebGPU, where read signed its slices were other bytes and the WebGPU worker refused them
+    Given a stand-in module whose answer lies at 0xFFFFFFFC and which asks for a product at 0x80000020 and 0xFFFFFFF0
+    When crates/conformance/tests/gpu/addresses.mjs reads them through moduleOf
+    Then the answer read is past the memory's end, not its first bytes, and the product's addresses are 2147483680 and 4294967280
+
+  @GP-33 @build
+  Scenario: On a cross-origin-isolated page the integer engine gives the same integers on WebGPU as on the CPU over 256 tokens of each of three prompts: for GP-19's export with no stop id named, so each turn runs to its budget, every one of the 768 tokens on WebGPU, with every product there, is the CPU's, each turn's output label (the BLAKE3 of its tokens' bytes) is the CPU's, and the last layer's residual at the last position, probed by decision 32 as an exact replay, has the CPU's BLAKE3
+    Given GP-19's Qwen3-shaped ONNX export with config.json and generation_config.json naming no stop id, and the engine page's service worker
+    When `just page-journey` reloads the page under its worker and runs "hi", "What is two plus two?" and "Name three colours." to 256 tokens each on WebGPU and then on the CPU
+    Then each of the six turns gives 256 tokens, and WebGPU held every product
+    And each prompt's tokens, output label and probed last-layer residual on WebGPU are the CPU's
+    And the three prompts give three different token sequences

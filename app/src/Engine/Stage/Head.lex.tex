@@ -1,0 +1,163 @@
+\begin{lexlean}{Engine.Stage.Head}
+\useglossary{lexlean.std.bool@1.2.0}
+\useglossary{lexlean.std.nat@1.2.0}
+\importmodule{Engine.Stage.Attention}
+\importmodule{Engine.Stage.Binary32}
+\importmodule{Engine.Stage.Greedy}
+\importmodule{Engine.Stage.HalfScale}
+\importmodule{Engine.Stage.Requant}
+\title{Natural numbers}
+\begin{semanticmodule}
+definition{
+  name: codeNeg,
+  parameters: [c : Nat],
+  result: Nat,
+  body: (Engine.Stage.Greedy::below 2147483647 c)
+}
+
+definition{
+  name: codeSize,
+  parameters: [c : Nat],
+  result: Nat,
+  body: (Engine.Stage.Greedy::pick (codeNeg c) (prim subtract 4294967296 c : Nat) c)
+}
+
+definition{
+  name: powerShift,
+  parameters: [p : Nat],
+  result: Nat,
+  body: (Engine.Stage.Greedy::pick (codeNeg p) (200 + (prim subtract 4294967296 p : Nat)) (prim subtract 200 p : Nat))
+}
+
+definition{
+  name: headHalfNeg,
+  parameters: [h : Nat],
+  result: Nat,
+  body: (prim quotient (prim remainder h 65536 0 : Nat) 32768 0 : Nat)
+}
+
+definition{
+  name: halfSize,
+  parameters: [h : Nat],
+  result: Nat,
+  body: (prim multiply (prim multiply (Engine.Stage.HalfScale::mantissa h) (Engine.Stage.Attention::attentionPowTwo (prim subtract (Engine.Stage.Greedy::greedyMaxOf (Engine.Stage.HalfScale::exponent h) 1) 1 : Nat)) : Nat) (Engine.Stage.Attention::attentionPowTwo 125) : Nat)
+}
+
+definition{
+  name: singleSize,
+  parameters: [w : Nat],
+  result: Nat,
+  body: (prim multiply (Engine.Stage.Attention::mantissaOf w) (Engine.Stage.Attention::attentionPowTwo (prim subtract (Engine.Stage.Attention::scaleOf w) 1 : Nat)) : Nat)
+}
+
+definition{
+  name: headWeightNeg,
+  parameters: [format : Nat, table : (List Nat), at : Nat],
+  result: Nat,
+  body: (Engine.Stage.Greedy::pick format (Engine.Stage.Attention::negOf (prim remainder (Engine.Stage.Greedy::nth table at) 4294967296 0 : Nat)) (headHalfNeg (Engine.Stage.HalfScale::halfAt table at)))
+}
+
+definition{
+  name: headWeightSize,
+  parameters: [format : Nat, table : (List Nat), at : Nat],
+  result: Nat,
+  body: (Engine.Stage.Greedy::pick format (singleSize (prim remainder (Engine.Stage.Greedy::nth table at) 4294967296 0 : Nat)) (halfSize (Engine.Stage.HalfScale::halfAt table at)))
+}
+
+definition{
+  name: headTermSize,
+  parameters: [
+    codes : (List Nat),
+    powers : (List Nat),
+    format : Nat,
+    table : (List Nat),
+    at : Nat,
+    k : Nat
+  ],
+  result: Nat,
+  body: (prim multiply (prim multiply (codeSize (Engine.Stage.Greedy::nth codes k)) (headWeightSize format table at) : Nat) (Engine.Stage.Attention::attentionPowTwo (powerShift (Engine.Stage.Greedy::nth powers (prim quotient k 32 0 : Nat)))) : Nat)
+}
+
+definition{
+  name: headTermNeg,
+  parameters: [codes : (List Nat), format : Nat, table : (List Nat), at : Nat, k : Nat],
+  result: Nat,
+  body: (prim remainder ((codeNeg (Engine.Stage.Greedy::nth codes k)) + (headWeightNeg format table at)) 2 0 : Nat)
+}
+
+definition{
+  name: headSumPos,
+  parameters: [
+    codes : (List Nat),
+    powers : (List Nat),
+    format : Nat,
+    table : (List Nat),
+    base : Nat,
+    k : Nat,
+    remaining : Nat
+  ],
+  result: Nat,
+  body: (match remaining
+    | Nat.zero => 0
+    | Nat.succ rest => ((Engine.Stage.Greedy::pick (headTermNeg codes format table (base + k) k) 0 (headTermSize codes powers format table (base + k) k)) + (headSumPos codes powers format table base (k + 1) rest))),
+  recursive_argument: remaining
+}
+
+definition{
+  name: headSumNeg,
+  parameters: [
+    codes : (List Nat),
+    powers : (List Nat),
+    format : Nat,
+    table : (List Nat),
+    base : Nat,
+    k : Nat,
+    remaining : Nat
+  ],
+  result: Nat,
+  body: (match remaining
+    | Nat.zero => 0
+    | Nat.succ rest => ((Engine.Stage.Greedy::pick (headTermNeg codes format table (base + k) k) (headTermSize codes powers format table (base + k) k) 0) + (headSumNeg codes powers format table base (k + 1) rest))),
+  recursive_argument: remaining
+}
+
+definition{
+  name: headLogitAt,
+  parameters: [
+    codes : (List Nat),
+    powers : (List Nat),
+    format : Nat,
+    table : (List Nat),
+    columns : Nat,
+    n : Nat
+  ],
+  result: Nat,
+  body: (Engine.Stage.Attention::signedRound (headSumPos codes powers format table (prim multiply n columns : Nat) 0 columns) (headSumNeg codes powers format table (prim multiply n columns : Nat) 0 columns) 349)
+}
+
+definition{
+  name: logitsFrom,
+  parameters: [
+    codes : (List Nat),
+    powers : (List Nat),
+    format : Nat,
+    table : (List Nat),
+    columns : Nat,
+    n : Nat,
+    remaining : Nat
+  ],
+  result: (List Nat),
+  body: (match remaining
+    | Nat.zero => (nil Nat)
+    | Nat.succ rest => (cons (headLogitAt codes powers format table columns n) (logitsFrom codes powers format table columns (n + 1) rest))),
+  recursive_argument: remaining
+}
+
+definition{
+  name: head,
+  parameters: [input : (List Nat), format : Nat, table : (List Nat), columns : Nat, rows : Nat],
+  result: (List Nat),
+  body: (logitsFrom (Engine.Stage.Requant::codes input (prim quotient columns 32 0 : Nat)) (Engine.Stage.Requant::powers input (prim quotient columns 32 0 : Nat)) format table columns 0 rows)
+}
+\end{semanticmodule}
+\end{lexlean}

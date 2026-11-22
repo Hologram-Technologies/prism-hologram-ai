@@ -313,6 +313,7 @@ Feature: kernel
     Then the answer is exact exactly when the magnitude is that product and the sign is 1 just when the product is nonzero and the two signs differ
     And a zero product is never negative, a half whose exponent field is 31 is answered not finite, and a request of another length is answered invalid request
     And the theorems of Proofs.Scale state each of these and are pinned with their axioms
+
   @KN-38 @build
   Scenario: A stored q4 byte, IEEE half, bfloat16 or binary32 is read into integer fields, its two nibbles or its sign, exponent and fraction, that encode back to exactly the stored bits, and fields within their widths read back unchanged
     Given the codec model in app/src/Kernel/Codec.lex.tex and its proofs in app/src/Proofs/Codec.lex.tex
@@ -471,7 +472,7 @@ Feature: kernel
     And limbs_add_with_carry, carry_weight_is_final_carry and added_limbs_are_words hold for every two lists of limbs and every carry
 
   @KN-57 @build
-  Scenario: The q4 group sum is defined in LexLean, not Rust: output k of Engine.Stage.Q4Sum::run is the 32-term sum of each signed 4-bit weight code less 8 times the signed 16-bit activation code, written as a two's complement word; Lean proves, for every input, that the word plus the negative terms equals the positive terms plus 2^32 when the sum is negative, that the word is below 2^31 exactly when the sum is not negative, and that each side is at most 2^24, over the shipped stage, and that its one product, the native multiply, equals Engine.Word::mulB for every multiplier up to 8
+  Scenario: The q4 group sum is defined in LexLean, not Rust: output k of Engine.Stage.Q4Sum::q4SumRun is the 32-term sum of each signed 4-bit weight code less 8 times the signed 16-bit activation code, written as a two's complement word; Lean proves, for every input, that the word plus the negative terms equals the positive terms plus 2^32 when the sum is negative, that the word is below 2^31 exactly when the sum is not negative, and that each side is at most 2^24, over the shipped stage, and that its one product, the native multiply, equals Engine.Word::mulB for every multiplier up to 8
     Given the stage in app/src/Engine/Stage/Q4Sum.lex.tex and its proofs in app/src/Proofs/StageQ4Sum.lex.tex, which are about the stage itself
     When lexlean verify checks Proofs.StageQ4Sum in the gate
     Then group_sum_value and group_sum_sign hold for every activation list, weight list, unit count and output index
@@ -479,7 +480,7 @@ Feature: kernel
     And times_exact proves the stage's native times equals Engine.Word::mulB over four bits for every multiplier up to 8
 
   @KN-58 @build
-  Scenario: The product of a group sum and its IEEE half scale is defined in LexLean, not Rust: Engine.Stage.HalfScale::run writes, per group, a sign word, the product of the sum's magnitude and the half's significand as two little-endian limbs, and the offset max(exponent, 1) - 1 at which that product stands in units of 2^-24, multiplying by Engine.Word::mulB; Lean proves, for every input, that the product is below 2^35 and its high limb below 8 whenever the sum's magnitude is at most 2^24, that the offset is at most 30, that the product shifted by its offset is below 2^64, and that a zero product is never negative
+  Scenario: The product of a group sum and its IEEE half scale is defined in LexLean, not Rust: Engine.Stage.HalfScale::halfScaleRun writes, per group, a sign word, the product of the sum's magnitude and the half's significand as two little-endian limbs, and the offset max(exponent, 1) - 1 at which that product stands in units of 2^-24, multiplying by Engine.Word::mulB; Lean proves, for every input, that the product is below 2^35 and its high limb below 8 whenever the sum's magnitude is at most 2^24, that the offset is at most 30, that the product shifted by its offset is below 2^64, and that a zero product is never negative
     Given the stage in app/src/Engine/Stage/HalfScale.lex.tex and its proofs in app/src/Proofs/StageHalfScale.lex.tex, which are about the stage itself
     When lexlean verify checks Proofs.StageHalfScale in the gate
     Then product_bound holds for every group sum word and every half: the product is below 2^35 unless the sum's magnitude is above 2^24
@@ -504,7 +505,7 @@ Feature: kernel
     And the app recipe replays through the compiled guest a step in one call and in two calls, a tie, the capacity limit and five refused requests
 
   @KN-59 @build
-  Scenario: The row register is defined in LexLean, not Rust: Engine.Stage.RowSum::run places each group's product from KN-58 at bit offset + 168 - e, where e is the group's signed activation power, in a 384-bit two's complement register of twelve words whose bit 0 weighs 2^-192, adding it or, for a negative group, its complement plus one, column by column with one carry; Lean proves, for every input, that each row's twelve output words have the value Engine.Stage.Accumulate::rowTotal, the sum of the row's signed terms modulo 2^384, that run emits exactly those words row after row, that each column sum over n groups is at most n(2^32 - 1), and that adding a term, or its complement with carry one, into a register of words gives the register plus the term, or plus 2^384 minus it
+  Scenario: The row register is defined in LexLean, not Rust: Engine.Stage.RowSum::rowSumRun places each group's product from KN-58 at bit offset + 168 - e, where e is the group's signed activation power, in a 384-bit two's complement register of twelve words whose bit 0 weighs 2^-192, adding it or, for a negative group, its complement plus one, column by column with one carry; Lean proves, for every input, that each row's twelve output words have the value Engine.Stage.Accumulate::rowTotal, the sum of the row's signed terms modulo 2^384, that run emits exactly those words row after row, that each column sum over n groups is at most n(2^32 - 1), and that adding a term, or its complement with carry one, into a register of words gives the register plus the term, or plus 2^384 minus it
     Given the stage in app/src/Engine/Stage/RowSum.lex.tex and its proofs in app/src/Proofs/StageRowSum.lex.tex, which are about the stage itself
     When lexlean verify checks Proofs.StageRowSum in the gate
     Then row_is_signed_total holds for every input: a row's twelve words have the value rowTotal
@@ -513,7 +514,7 @@ Feature: kernel
     And add_exact, complement_twelve and subtract_exact hold for every register and term
 
   @KN-81 @build
-  Scenario: Softmax over a row of scores is defined in LexLean, not Rust: Engine.Stage.Softmax::run reads each score as a signed 64-bit value in two little-endian words, weights it by exp2Neg (KN-56) of the largest score less its own, and writes each weight times 2^30 over the exact sum of the weights, rounded half to even; Lean proves, for every row, that no score is above the largest, that each weight is exp2Neg's, and that a non-empty row's sum is at least 2^30, and evaluates the stage equal to crates/exact's softmax_exp2 on nine rows, which the kernel test replays against the Rust
+  Scenario: Softmax over a row of scores is defined in LexLean, not Rust: Engine.Stage.Softmax::softmaxRun reads each score as a signed 64-bit value in two little-endian words, weights it by exp2Neg (KN-56) of the largest score less its own, and writes each weight times 2^30 over the exact sum of the weights, rounded half to even; Lean proves, for every row, that no score is above the largest, that each weight is exp2Neg's, and that a non-empty row's sum is at least 2^30, and evaluates the stage equal to crates/exact's softmax_exp2 on nine rows, which the kernel test replays against the Rust
     Given the stage in app/src/Engine/Stage/Softmax.lex.tex and its proofs in app/src/Proofs/StageSoftmax.lex.tex, which are about the stage itself
     When lexlean verify checks Proofs.StageSoftmax in the gate
     Then no_key_above_top holds for every row: the truncated excess of every score over the largest sums to 0
@@ -543,7 +544,7 @@ Feature: kernel
     And the printed text names no f32 or f16
 
   @KN-62 @build
-  Scenario: One attention head is defined in LexLean, not Rust: Engine.Stage.Attention::attend sums each cached key's binary32 products with the query exactly and rounds once by Engine.Stage.Binary32::round, takes each score's softmax exponent, runs KN-81's softmax, and sums the weights times each cached value exactly and rounds once, reading grouped-query key and value heads; Lean proves every score and output is a word and a head gives head_dim words, and evaluates heads and roundings that the kernel test replays through cpu-decode's attend_head and crates/exact's round_to_binary32
+  Scenario: One attention head is defined in LexLean, not Rust: Engine.Stage.Attention::attend sums each cached key's binary32 products with the query exactly and rounds once by Engine.Stage.Binary32::binary32Round, takes each score's softmax exponent, runs KN-81's softmax, and sums the weights times each cached value exactly and rounds once, reading grouped-query key and value heads; Lean proves every score and output is a word and a head gives head_dim words, and evaluates heads and roundings that the kernel test replays through cpu-decode's attend_head and crates/exact's round_to_binary32
     Given the stage in app/src/Engine/Stage/Attention.lex.tex, its rounding in app/src/Engine/Stage/Binary32.lex.tex, and their proofs in app/src/Proofs/StageAttention.lex.tex and app/src/Proofs/StageBinary32.lex.tex
     When lexlean verify checks Proofs.StageAttention and Proofs.StageBinary32 in the gate
     Then attention_score_is_word and attention_out_is_word hold for every input, and attention_head_count gives head_dim words for every head
@@ -551,8 +552,127 @@ Feature: kernel
     And attention_head_row_0 to attention_head_row_3 and binary32_row_0 to binary32_row_11 evaluate the stage, and kernel_kn_62 replays each through cpu-decode's attend_head and crates/exact's round_to_binary32 and finds the same words
 
   @KN-63 @build
-  Scenario: A row's register is rounded to binary32 in LexLean, not Rust: Engine.Stage.RowFinish::run reads each row's twelve words from KN-59 as a 384-bit two's-complement value whose bit 0 weighs 2^-192 and rounds it once by Engine.Stage.Binary32::round, ties to even; Lean proves every output is a word and run gives one word a row, and evaluates rows that the kernel test replays through crates/exact's round_to_binary32
+  Scenario: A row's register is rounded to binary32 in LexLean, not Rust: Engine.Stage.RowFinish::rowFinishRun reads each row's twelve words from KN-59 as a 384-bit two's-complement value whose bit 0 weighs 2^-192 and rounds it once by Engine.Stage.Binary32::binary32Round, ties to even; Lean proves every output is a word and run gives one word a row, and evaluates rows that the kernel test replays through crates/exact's round_to_binary32
     Given the stage in app/src/Engine/Stage/RowFinish.lex.tex and its proofs in app/src/Proofs/StageRowFinish.lex.tex
     When lexlean verify checks Proofs.StageRowFinish in the gate
     Then row_finish_is_word holds for every register, and row_finish_count gives one word a row
     And row_finish_row_0 to row_finish_row_7 evaluate the stage, and kernel_kn_63 replays each register through crates/exact's round_to_binary32 and finds the same word
+
+  @KN-83 @build
+  Scenario: SiLU is defined in LexLean, not Rust: Engine.Stage.Silu::siluRun reads each value as a signed 64-bit integer in units of 2^-16 in two little-endian words, takes its exponent |x| log2(e) in units of 2^-8 rounded half to even, its weight by exp2Neg (KN-56), and writes x 2^30 / (2^30 + w), or x w / (2^30 + w) below zero, rounded half to even; Lean proves run gives two words a value, and evaluates rows that the kernel test replays through crates/exact's silu
+    Given the stage in app/src/Engine/Stage/Silu.lex.tex and its proofs in app/src/Proofs/StageSilu.lex.tex
+    When lexlean verify checks Proofs.StageSilu in the gate
+    Then silu_count gives two words a value for every input
+    And silu_row_0 evaluates the stage on twelve values, and kernel_kn_83 replays each through crates/exact's silu and finds the same words
+
+  @KN-90 @build
+  Scenario: The feed-forward's fixed-point entry and gated product are defined in LexLean, not Rust: Engine.Stage.Gated::gatedEntry puts a binary32 gate value on units of 2^-16, rounded half to even, as cpu-decode's shift_even, and gatedWord multiplies its SiLU (KN-83) by the up value exactly and rounds once by KN-62's Binary32::round, as cpu-decode's round_exact step; Lean proves every product is a word and one output a pair, and evaluates entries and products that the kernel test replays through cpu-decode's arithmetic on crates/exact's silu and round_exact
+    Given the stage in app/src/Engine/Stage/Gated.lex.tex and its proofs in app/src/Proofs/StageGated.lex.tex
+    When lexlean verify checks Proofs.StageGated in the gate
+    Then gated_is_word holds for every pair of values, and gated_entry_count and gated_count give one output an input
+    And gated_entry_row_0 and gated_row_0 evaluate the stage on eight values, and kernel_kn_90 replays them through cpu-decode's arithmetic and finds the same words
+
+  @KN-86 @build
+  Scenario: The rotary sine table, angle and quarter-wave reading are defined in LexLean, not Rust: Engine.Stage.Rotary::sineEntry generates entry r, the integer nearest 2^30 sin(pi r / 32768), from pi by Machin's formula and the sine's Taylor series in integers over 2^120; sineTurn and cosineTurn read it by quadrant at the angle rounded half to even to 2^-16 of a turn; ropeAngle is position times frequency modulo a turn, rounded half to even to 2^-32 of a turn; Lean evaluates entries, sines, cosines and angles that the kernel test replays through crates/exact's sine_quarter, sine_turn, cosine_turn and rope_angle
+    Given the stage in app/src/Engine/Stage/Rotary.lex.tex and its proofs in app/src/Proofs/StageRotary.lex.tex
+    When lexlean verify checks Proofs.StageRotary in the gate
+    Then rotary_entries_row_0, rotary_sines_row_0, rotary_cosines_row_0 and rotary_angles_row_0 evaluate the stage
+    And kernel_kn_86 replays each through crates/exact's sine_quarter, sine_turn, cosine_turn and rope_angle and finds the same words
+
+  @KN-87 @build
+  Scenario: The rotary frequencies are defined in LexLean, not Rust: Engine.Stage.RopeFrequency::plain is theta^(-2i / head_dim) / (2 pi) in units of 2^-64 of a turn per position, generated in integers over 2^62 with logarithms by squaring, powers by square roots and pi by Machin's formula, and llama3 scales it as Llama 3 does, kept above high / original turns, divided by factor below low / original, blended between, each division rounded half to even; Lean evaluates frequencies that the kernel test replays through crates/exact's rope_frequencies
+    Given the stage in app/src/Engine/Stage/RopeFrequency.lex.tex and its proofs in app/src/Proofs/StageRopeFrequency.lex.tex
+    When lexlean verify checks Proofs.StageRopeFrequency in the gate
+    Then rope_plain_row_0 and rope_llama3_row_0 evaluate the stage
+    And kernel_kn_87 replays each frequency through crates/exact's rope_frequencies and finds the same value
+
+  @KN-85 @build
+  Scenario: RMS norm is defined in LexLean, not Rust: Engine.Stage.RmsNorm::rmsNormRun reads values and weights as signed 64-bit integers in units of 2^-16, takes r, the largest integer with count r^2 at most (the sum of squares plus count epsilon) 2^32, by the digit-by-digit integer root (KN-43), and writes each value times its weight times 2^16 over r, rounded half to even (KN-44), refusing a row whose root is 0; Lean proves run gives two words a value, and evaluates roots and rows that the kernel test replays through crates/exact's integer_root and rms_norm
+    Given the stage in app/src/Engine/Stage/RmsNorm.lex.tex and its proofs in app/src/Proofs/StageRmsNorm.lex.tex
+    When lexlean verify checks Proofs.StageRmsNorm in the gate
+    Then rms_count gives two words a value for every row
+    And rms_root_row_0 and rms_row_0 to rms_row_5 evaluate the stage, and kernel_kn_85 replays them through crates/exact's integer_root and rms_norm and finds the same words
+
+  @KN-61 @build
+  Scenario: Requantising inputs to sixteen bits is defined in LexLean, not Rust: Engine.Stage.Requant::codes gives each binary32 input its 16-bit code under its group of 32's largest power of two that keeps every code within 32767, rounded half to even, and powers gives each group that power; Lean proves every code is a signed 16-bit word and every power a u32 word, and evaluates groups that the kernel test replays through crates/exact's quantise_with at the scheme cpu-decode runs
+    Given the stage in app/src/Engine/Stage/Requant.lex.tex and its proofs in app/src/Proofs/StageRequant.lex.tex
+    When lexlean verify checks Proofs.StageRequant in the gate
+    Then requant_codes_are_signed_16 holds for every input and requant_power_is_word for every group
+    And requant_codes_row_0 to _3 and requant_powers_row_0 to _3 evaluate the stage on four groups, and kernel_kn_61 replays each through crates/exact's quantise_with and finds the same codes and powers
+
+  @KN-88 @build
+  Scenario: Rotating a head's pairs is defined in LexLean, not Rust: Engine.Stage.Rotate::firstsFrom and secondsFrom give pair i of a head, at its frequency's angle (KN-86), as x cos - y sin and y cos + x sin, each summed exactly at 2^-179 and rounded once by KN-62's Binary32::round; Lean proves every output is a word and each half has one output a pair, and evaluates heads that the kernel test replays through cpu-decode's rotate arithmetic on crates/exact's rope_angle, cosine_turn, sine_turn and round_to_binary32
+    Given the stage in app/src/Engine/Stage/Rotate.lex.tex and its proofs in app/src/Proofs/StageRotate.lex.tex
+    When lexlean verify checks Proofs.StageRotate in the gate
+    Then rotate_first_is_word and rotate_second_is_word hold for every input, and rotate_firsts_count and rotate_seconds_count give one output a pair
+    And rotate_firsts_row_0 to _3 and rotate_seconds_row_0 to _3 evaluate the stage, and kernel_kn_88 replays them through cpu-decode's rotate arithmetic and finds the same words
+
+  @KN-89 @build
+  Scenario: The residual and bias additions are defined in LexLean, not Rust: Engine.Stage.Residual::addWord is two binary32 values summed exactly at 2^-149 and rounded once by KN-62's Binary32::round, as cpu-decode's add; Lean proves every sum is a word and the addition commutes, for every input, and evaluates sums that the kernel test replays through cpu-decode's add arithmetic on crates/exact's Row and round_to_binary32
+    Given the stage in app/src/Engine/Stage/Residual.lex.tex and its proofs in app/src/Proofs/StageResidual.lex.tex
+    When lexlean verify checks Proofs.StageResidual in the gate
+    Then residual_add_is_word and residual_add_commutes hold for every pair of values, and residual_count gives one sum a pair
+    And residual_row_0 evaluates nine sums, and kernel_kn_89 replays them through cpu-decode's add arithmetic and finds the same words
+
+  @KN-91 @build
+  Scenario: Reading a token's embedding row is defined in LexLean, not Rust: Engine.Stage.Embedding::halfRow, brainRow and singleRow read row id of an f16, bfloat16 or binary32 table, two 16-bit values or one 32-bit value to a little-endian word, and give the binary32 of the same value exactly, -0 as +0, as cpu-decode's step reads its embedding through Dense::at and round_exact; Lean proves every half read is a word and a row has hidden values, and evaluates rows that the kernel test replays through crates/exact's Dense::at and round_exact
+    Given the stage in app/src/Engine/Stage/Embedding.lex.tex and its proofs in app/src/Proofs/StageEmbedding.lex.tex
+    When lexlean verify checks Proofs.StageEmbedding in the gate
+    Then embedding_half_is_word holds for every half, and embedding_half_count, embedding_brain_count and embedding_single_count give a row its hidden values
+    And embedding_row_0 to embedding_row_3 evaluate the stage on f16, bfloat16 and binary32 tables, and kernel_kn_91 replays them through crates/exact's Dense::at and round_exact and finds the same words
+
+  @KN-92 @build
+  Scenario: The logits head is defined in LexLean, not Rust: Engine.Stage.Head::head puts the input on KN-61's sixteen-bit codes and group powers, multiplies each row of f16 or binary32 weights by them exactly, each group at its own power, and rounds each logit once by KN-62's Binary32::round, as cpu-decode's head through crates/exact's dense_product_with; Lean proves every logit is a word and the head gives one logit a row, and evaluates heads that the kernel test replays through dense_product_with
+    Given the stage in app/src/Engine/Stage/Head.lex.tex and its proofs in app/src/Proofs/StageHead.lex.tex
+    When lexlean verify checks Proofs.StageHead in the gate
+    Then head_logit_is_word holds for every input, and head_count gives one logit a row
+    And head_row_0 to head_row_2 evaluate the stage on f16 and binary32 weights, and kernel_kn_92 replays them through crates/exact's dense_product_with and finds the same words
+
+  @KN-93 @build
+  Scenario: A q4 product is defined in LexLean, not Rust: Engine.Stage.Q4Product::q4ProductProduct puts the input on KN-61's sixteen-bit codes and group powers, multiplies each code by its four-bit weight less the block's zero point (eight, or packed) and by the block's f16 or binary32 scale, exactly, each group at its own power, and rounds each row once by KN-62's Binary32::round, as cpu-decode's products through crates/exact's q4_product_with; Lean proves every row is a word and the product gives one output a row, and evaluates products that the kernel test replays through q4_product_with
+    Given the stage in app/src/Engine/Stage/Q4Product.lex.tex and its proofs in app/src/Proofs/StageQ4Product.lex.tex
+    When lexlean verify checks Proofs.StageQ4Product in the gate
+    Then q4_row_is_word holds for every input, and q4_count gives one output a row
+    And q4_row_0 to q4_row_2 evaluate the stage on f16 and binary32 scales with stored and default zero points, and kernel_kn_93 replays them through crates/exact's q4_product_with and finds the same words
+
+  @KN-96 @build
+  Scenario: A layer's norm is defined in LexLean, not Rust: Engine.Stage.Norm::normRow puts each binary32 value on units of 2^-16 by KN-90's entry, takes KN-85's RMS norm with unit weights, and multiplies each result by its f16 or binary32 norm weight exactly and rounds once by KN-62's Binary32::round, refusing a row whose root is 0, as cpu-decode's norm does; Lean proves every output is a word and a row gives one word a value, and evaluates rows that the kernel test replays through crates/exact's rms_norm and round_exact
+    Given the stage in app/src/Engine/Stage/Norm.lex.tex and its proofs in app/src/Proofs/StageNorm.lex.tex
+    When lexlean verify checks Proofs.StageNorm in the gate
+    Then norm_word_is_word bounds every output by 4286578688, so each is a binary32 word, and norm_count gives one word a value
+    And norm_row_0 to norm_row_2 evaluate the stage, and kernel_kn_96 replays them through crates/exact's rms_norm and round_exact and finds cpu-decode's words
+
+  @KN-97 @build
+  Scenario: The decode step is defined in LexLean over the stages, not Rust: Engine.Stage.Decode::stepFed embeds a token by KN-91, runs each layer of Engine.Stage.Layer (KN-96's norm, KN-93's q4 products, KN-89's biases, KN-96's query and key norms where Qwen3 has them, KN-88's rotation, KN-62's attention over the layer's growing key and value cache, KN-89's residuals and KN-90's gated feed-forward), and sessionStep carries it on KN-45's counters, a prompt chunk feeding its tokens and a generate request feeding KN-55's greedy token of KN-92's tied head after the final norm; Lean proves a step advances the position by one and a chunk by its length, and on two one-layer fixtures of width 32 with two query heads over one key head, Qwen3's fused export with query and key norms and Qwen2.5's decomposed export with biases and halves, evaluates the logits after a two-token prompt, which kernel_kn_97 replays equal through cpu-decode's step; equality on the real models rests on the per-stage gates and row 15's CPU and GPU gate, not on this evaluation
+    Given the step in app/src/Engine/Stage/Decode.lex.tex and app/src/Engine/Stage/Layer.lex.tex and its proofs in app/src/Proofs/StageDecode.lex.tex
+    When lexlean verify checks Proofs.StageDecode in the gate
+    Then step_advances_one and feed_position hold for every model and state
+    And decode_row_0 and decode_row_1 evaluate the step on qwen3Model and qwen2Model, which kernel_kn_97 rebuilds from forward-fixture.mjs's step and step-qwen2 graphs as cpu-decode reads them, and cpu-decode's step gives the same logits
+
+  @KN-98 @build
+  Scenario: A prompt streams into the decode step in chunks of any size: Lean proves, for every model, every state and every split of the tokens, that Engine.Stage.Decode::decodeFeed of one chunk then the next gives the state feed of the two joined gives, every layer's keys and values, the last row and the position the same (feed_cut), by induction and never at a fixture
+    Given Engine.Stage.Decode::decodeFeed and feed_cut in app/src/Proofs/StageDecode.lex.tex
+    When lexlean verify checks Proofs.StageDecode in the gate
+    Then feed_cut states feed m (feed m fed early) later equals feed m fed (joined early later) with m, early, fed and later all free
+    And kernel_kn_98 requires that statement, proved by induction on early, not by evaluation
+
+  @KN-99 @build
+  Scenario: A model's pages stream into the decode step in chunks of any size and are admitted inside it: Engine.Stage.DecodeSession::guestStep feeds each page chunk into KN-60's BLAKE3 stream while the session admits, and admits a page only when the streamed digest is the one the request names, its phase then exactly KN-45's sessionPhase; for every model and state, two page chunks hash as the two joined (by KN-60's stream_cut), a chunk keeps an admitting session admitting, a page whose digest differs or whose address is not BLAKE3 fails the session, and the session is ready only with every page of the manifest; and a 64-byte page in chunks of 30 and 34 is admitted under BLAKE3's published digest and refused under it with one bit changed
+    Given the step in app/src/Engine/Stage/DecodeSession.lex.tex and its proofs in app/src/Proofs/StageDecodeSession.lex.tex
+    When lexlean verify checks Proofs.StageDecodeSession in the gate
+    Then page_chunks_compose, page_chunk_keeps_admitting, guest_refuses_unnamed_pages, guest_refuses_other_hashes, guest_ready_only_with_every_page and guest_admits_as_the_session hold for every model and state
+    And page_row_0 admits the 64-byte page under the digest kernel_kn_99 reads from KN-60's official vector, and page_row_1 fails the session under that digest with one bit changed
+
+  @KN-100 @build
+  Scenario: The residual stream's add runs on WebGPU in integers only, as a kernel defined in LexLean: residualAdd adds two binary32 words exactly and rounds the sum once to nearest even, zero as +0, past the largest finite as infinity, as Engine.Stage.Residual's addWord does; decision 48 prints it as kernel 7, Lean checks the guest prints it exactly as renderKernel does, and Lean runs it over eight fixture pairs (a plain sum, a cancellation to +0, a tie to even, subnormals, an overflow, a sign change, -0 plus 0 and a one-ulp cancellation) and gets Engine.Stage.Residual's addFrom of them, evaluated at those fixtures and not for every input
+    Given app/src/Engine/Gpu.lex.tex's residualAdd and the guest's byte code of it in app/src/Engine/Code.lex.tex
+    When Lean checks residual_add_code_prints_tree, residual_add_matches_stage and residual_add_fixture_words, and the app recipe replays decision 48's claims for kernel 7 through the compiled guest
+    Then the guest prints renderKernel's text of the tree, and the kernel's words over the fixture pairs are Engine.Stage.Residual's addFrom of them
+    And the printed text names no f32 or f16
+
+  @KN-101 @build
+  Scenario: The q4 group sums kernel is printed once for every shape: decision 48's kind 8 prints q4GroupSumsShaped, kind 1's tree with units and the row's codes read from a fifth buffer rather than written into the text, and Lean checks that the guest prints it exactly as renderKernel does, so the printer is proved for every units and width; the page reads it once and passes each product's shape in that buffer; Lean runs it at the fixture machine with shapes 2 by 64, 0 by 0 and 2 by 0 and gets kind 1's words for each, evaluated at those shapes and not for every input; kind 1's answers are unchanged
+    Given app/src/Engine/Gpu.lex.tex's q4GroupSumsShaped and the guest's byte code of it in app/src/Engine/Code.lex.tex
+    When Lean checks q4_shaped_code_prints_tree and the q4_shaped_is_literal theorems, and the app recipe replays decision 48's claims for kind 8 through the compiled guest
+    Then the guest prints renderKernel's text of the tree, one text with no shape in it, and the kernel at each fixture shape gives kind 1's words
+    And kind 8 is refused with units or a width, and the page asks for kind 8 once and binds the shape as a fifth buffer

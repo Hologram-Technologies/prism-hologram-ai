@@ -56,7 +56,7 @@ async function secondTurn(page) {
 // GP-30 to GP-32: one visit to the engine page in `context`, loading `repo`
 // from `variant`'s hub, then a turn per text; answers the page's state, its
 // turns, the kept entries and the byte ranges the server sent meanwhile.
-async function onnxVisit(context, { variant, repo = onnx.repo, precision = null, texts = ["hi"], before = async () => {}, isolate = false }) {
+async function onnxVisit(context, { variant, repo = onnx.repo, precision = null, texts = ["hi"], before = async () => {}, isolate = false, early = false }) {
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e.message)));
@@ -71,7 +71,20 @@ async function onnxVisit(context, { variant, repo = onnx.repo, precision = null,
   const url = `${origin}/app/?onnx=${repo}&index=/onnx/${variant}/index${precision ? `&precision=${precision}` : ""}`;
   const opened = await page.goto(url).then(() => true, (e) => (errors.push(`goto: ${e.message}`), false));
   const turns = [];
-  if (opened) {
+  if (opened && early) {
+    // GP-70: the prompt is sent in the same task as the click on Load, so
+    // before any byte of the model has arrived; it is answered when the load
+    // ends, its layers run as they arrived. Load is enabled once the page's
+    // module listens, as page.click waits for.
+    await page.waitForSelector("#load:not([disabled])", { timeout: 60000 }).catch(() => {});
+    await page.evaluate((text) => {
+      document.getElementById("load").click();
+      document.getElementById("prompt").value = text;
+      document.getElementById("ask").requestSubmit();
+    }, texts[0]);
+    await page.waitForFunction(() => window.__qengine.stats || window.__qengine.error || window.__qengine.phase === "failed", null, { timeout: 180000 }).catch(() => {});
+    turns.push(await page.evaluate(() => ({ ...window.__qengine.output, stats: window.__qengine.stats })));
+  } else if (opened) {
     await page.click("#load");
     await page.waitForFunction(() => ["ready", "failed"].includes(window.__qengine?.phase), null, { timeout: 180000 }).catch(() => {});
     for (const text of (await page.evaluate(() => window.__qengine.phase)) === "ready" ? texts : []) {
@@ -82,7 +95,7 @@ async function onnxVisit(context, { variant, repo = onnx.repo, precision = null,
       turns.push(await page.evaluate(() => ({ ...window.__qengine.output, stats: window.__qengine.stats })));
     }
   }
-  const state = opened ? await page.evaluate(() => ({ phase: window.__qengine.phase, error: window.__qengine.error, device: window.__qengine.device ?? null, checks: window.__qengine.checks })) : { phase: "unopened", error: errors[0], checks: [] };
+  const state = opened ? await page.evaluate(() => ({ phase: window.__qengine.phase, error: window.__qengine.error, device: window.__qengine.device ?? null, gpu: window.__qengine.gpu ?? null, checks: window.__qengine.checks })) : { phase: "unopened", error: errors[0], checks: [] };
   const held = opened ? await page.evaluate(async () => {
     const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("hologram-files", { create: true });
     const out = [];
@@ -102,6 +115,14 @@ const encoderExpected = JSON.parse(await readFile(new URL("./encoder-expected.js
 // GP-24: another model's kept file, named by its BLAKE3.
 const foreign = { size: 300000 };
 foreign.name = blake3Hex(new Uint8Array(foreign.size).fill(7));
+const GP33_PROMPTS = ["hi", "What is two plus two?", "Name three colours."];
+// GP-33: the same files with config.json and generation_config.json naming no
+// stop id, and a tokenizer that has none, so a turn stops only at its budget.
+function endless(files) {
+  const config = JSON.parse(files.get("config.json"));
+  delete config.eos_token_id;
+  return new Map([...files, ["config.json", Buffer.from(JSON.stringify(config))], ["generation_config.json", Buffer.from("{}")]]);
+}
 const flippedGraph = Buffer.from(onnx.files.get(onnx.path));
 flippedGraph[Math.floor(flippedGraph.length * 0.6)] ^= 0x01;
 const onnxVariants = {
@@ -140,6 +161,8 @@ const onnxVariants = {
   again: { files: onnx.files },
   // GP-57: every tensor in a data file beside the graph, none in the graph.
   external: { files: onnx.external, uorFiles: onnx.external },
+  // GP-33: the export with no stop id named, so every turn runs to its budget.
+  endless: { files: endless(onnx.files) },
 };
 
 // GP-30: with `down` set the server answers nothing at all, as with the
@@ -588,6 +611,44 @@ try {
     await context.close();
   }
 
+  // GP-33: CPU = GPU over 256 tokens of three prompts. On an isolated page,
+  // each prompt runs to its budget of 256 on WebGPU and on the CPU, and the
+  // tokens, the receipts' output labels and the last layer's residual at the
+  // last position are compared.
+  {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(String(e.message)));
+    page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+    await page.goto(`${origin}/app/`);
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    await page.reload();
+    const run = await page.evaluate(async ({ repo, prompts, layer }) => {
+      const { pipeline } = await import("./engine/pipeline.mjs");
+      const { checklist } = await import("./engine/loader.mjs");
+      const devices = {};
+      for (const device of ["webgpu", "cpu"]) {
+        try {
+          const generate = await pipeline("text-generation", repo, { index: "/onnx/endless/index", checks: checklist(), device });
+          const turns = [];
+          for (const text of prompts) {
+            const out = await generate(text, { max_new_tokens: 256 });
+            const at = { layer, position: out.promptIds.length + out.tokens.length - 2, component: "residual" };
+            const probed = await generate.probe(out.receipt, at);
+            turns.push({ tokens: out.tokens, output: out.receipt?.output?.label ?? null, probe: { verdict: probed.verdict, label: probed.label ?? null } });
+          }
+          devices[device] = { phase: "ready", device: generate.device, integer: generate.engine.integer === true, gpu: generate.engine.gpu ?? null, turns };
+        } catch (e) {
+          devices[device] = { phase: "failed", error: String(e.message ?? e) };
+        }
+      }
+      return { isolated: globalThis.crossOriginIsolated, ...devices };
+    }, { repo: onnx.repo, prompts: GP33_PROMPTS, layer: onnx.model.dims.n_layers - 1 });
+    results.onnx.endless = { ...run, errors };
+    await context.close();
+  }
+
   // GP-59: a link carrying the CPU's receipt, opened in a fresh page: the page
   // loads the model, runs the receipt again and shows the kernel's verdict.
   {
@@ -805,6 +866,15 @@ try {
     const context = await browser.newContext();
     const before = async (page) => { if (noGpu) await page.addInitScript(() => Object.defineProperty(Navigator.prototype, "gpu", { get: () => undefined })); };
     results.reuse[name] = await onnxVisit(context, { variant: "again", texts: ["hi", "hi"], before, isolate: !noGpu });
+    await context.close();
+  }
+
+  // GP-70: a prompt sent before the model has arrived, on WebGPU and on the CPU.
+  results.early = {};
+  for (const [name, noGpu] of [["webgpu", false], ["cpu", true]]) {
+    const context = await browser.newContext();
+    const before = async (page) => { if (noGpu) await page.addInitScript(() => Object.defineProperty(Navigator.prototype, "gpu", { get: () => undefined })); };
+    results.early[name] = await onnxVisit(context, { variant: "again", before, isolate: !noGpu, early: true });
     await context.close();
   }
 
@@ -1181,6 +1251,35 @@ for (const kind of ["bert", "distil"]) {
   if (run.errors.length) fail(`gpu: page errors: ${run.errors.join(" | ")}`);
 }
 
+// GP-33: the same integers on WebGPU and on the CPU over 256 tokens of each of
+// three prompts: every token, each run's output label (the BLAKE3 of its
+// tokens' bytes) and the last layer's residual at the last position.
+{
+  const run = results.onnx.endless;
+  if (run.isolated !== true) fail("cpu = gpu: the page was not cross-origin isolated");
+  const layers = onnx.model.dims.n_layers;
+  for (const device of ["webgpu", "cpu"]) {
+    const one = run[device];
+    if (one?.phase !== "ready") { fail(`cpu = gpu ${device}: the page did not reach ready (${one?.phase}: ${one?.error})`); continue; }
+    if (one.device !== device || one.integer !== true) fail(`cpu = gpu ${device}: ran on ${one.device} (integer ${one.integer})`);
+    if (device === "webgpu" && (one.gpu?.products !== 7 * layers + 1 || one.gpu?.cpu !== 0)) fail(`cpu = gpu webgpu: WebGPU held ${one.gpu?.products} products and the module ${one.gpu?.cpu}, expected all ${7 * layers + 1}`);
+    one.turns.forEach((t, i) => {
+      if (t.tokens.length !== 256) fail(`cpu = gpu ${device}: prompt ${i} gave ${t.tokens.length} tokens, not 256`);
+      if (t.probe.verdict !== "exact replay" || !/^[0-9a-f]{64}$/.test(t.probe.label ?? "")) fail(`cpu = gpu ${device}: prompt ${i}'s probe was ${t.probe.verdict}`);
+    });
+  }
+  const g = run.webgpu?.turns ?? [], c = run.cpu?.turns ?? [];
+  if (g.length !== GP33_PROMPTS.length || c.length !== GP33_PROMPTS.length) fail(`cpu = gpu: ran ${g.length} and ${c.length} prompts, not ${GP33_PROMPTS.length}`);
+  g.forEach((t, i) => {
+    const d = t.tokens.findIndex((id, k) => id !== c[i]?.tokens[k]);
+    if (d >= 0 || t.tokens.length !== c[i]?.tokens.length) fail(`cpu = gpu: prompt ${i}'s tokens differ from step ${d}: WebGPU ${t.tokens[d]}, the CPU ${c[i]?.tokens[d]}`);
+    if (t.output !== c[i]?.output) fail(`cpu = gpu: prompt ${i}'s output label on WebGPU ${t.output} is not the CPU's ${c[i]?.output}`);
+    if (t.probe.label !== c[i]?.probe.label) fail(`cpu = gpu: prompt ${i}'s last residual on WebGPU ${t.probe.label} is not the CPU's ${c[i]?.probe.label}`);
+  });
+  if (new Set(g.map((t) => t.tokens.join())).size !== g.length) fail("cpu = gpu: two prompts gave the same tokens, so the prompts were not what ran");
+  if (run.errors.length) fail(`cpu = gpu: page errors: ${run.errors.join(" | ")}`);
+}
+
 // GP-21: the files kept in the browser, read back checked as a download is.
 {
   const count = onnx.files.size;
@@ -1333,6 +1432,20 @@ for (const [name, run] of Object.entries(results.reuse)) {
   if (JSON.stringify(two.promptIds) !== JSON.stringify(one.promptIds)) fail(`reuse ${name}: the two turns' prompts differ`);
   if (JSON.stringify(two.tokens) !== JSON.stringify(one.tokens)) fail(`reuse ${name}: reusing the head changed the tokens: ${one.tokens} then ${two.tokens}`);
   if (!(one.stats?.timeToFirstToken > 0 && two.stats?.timeToFirstToken > 0)) fail(`reuse ${name}: a turn reported no time to first token`);
+}
+
+// GP-70: a prompt sent before any byte of the model arrived is answered with
+// the reference's tokens, its layers run as the model arrived.
+for (const [name, run] of Object.entries(results.early)) {
+  answered(`early ${name}`, run);
+  if (run.device !== name) fail(`early ${name}: ran on ${run.device}`);
+  const [turn] = run.turns;
+  if (!turn?.stats) { fail(`early ${name}: the prompt sent during the load was never answered`); continue; }
+  if (turn.stats.early !== true) fail(`early ${name}: the prompt sent during the load was answered as a turn after it, not run as the model arrived`);
+  if (!(turn.stats.clickToFirstToken > 0)) fail(`early ${name}: no time from the click on Load to the first token`);
+  // GP-71: on WebGPU the streamed engine's products were on WebGPU before
+  // the first token, its layers run there as they arrived.
+  if (name === "webgpu" && !(run.gpu?.products > 0)) fail(`early webgpu: WebGPU held no product when the load ended, so the layers ran on the module`);
 }
 
 if (failures.length) {

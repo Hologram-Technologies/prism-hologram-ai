@@ -1,0 +1,71 @@
+\begin{lexlean}{Proofs.StageNorm}
+\useglossary{lexlean.std.bool@1.2.0}
+\useglossary{lexlean.std.nat@1.2.0}
+\importmodule{Engine.Stage.Greedy}
+\importmodule{Engine.Stage.Norm}
+\importmodule{Engine.Word}
+\importmodule{Proofs.StageBinary32}
+\title{Natural numbers}
+\begin{semanticmodule}
+theorem{
+  name: norm_word_is_word,
+  parameters: [normed : (List Nat), format : Nat, weights : (List Nat), i : Nat],
+  statement: ((Engine.Stage.Norm::scaledWord normed format weights i) <= 4286578688),
+  proof: simplify{
+    definitions: [Engine.Stage.Norm::scaledWord, Proofs.StageBinary32::binary32_round_is_word]
+  },
+  axioms: [Quot.sound, propext]
+}
+
+theorem{
+  name: norm_count,
+  parameters: [normed : (List Nat), format : Nat, weights : (List Nat), i : Nat, n : Nat],
+  statement: ((Engine.Stage.Greedy::greedySize (Engine.Stage.Norm::scaledFrom normed format weights i n)) = n),
+  proof: induction{
+    branches: [
+      {
+        proof: simplify{
+          definitions: [Engine.Stage.Greedy::greedySize, Engine.Stage.Norm::scaledFrom]
+        },
+        binders: [],
+        constructor: zero
+      },
+      {
+        proof: simplify{
+          definitions: [hypothesis, Engine.Stage.Greedy::greedySize, Engine.Stage.Norm::scaledFrom]
+        },
+        binders: [rest, hypothesis],
+        constructor: succ
+      }
+    ],
+    generalizing: [i],
+    scrutinee: n
+  },
+  axioms: [propext]
+}
+
+theorem{
+  name: norm_row_0,
+  parameters: [],
+  statement: ((Engine.Stage.Norm::normRow (cons 3213132525 (cons 1079030846 (cons 3210014719 (cons 3222700074 (cons 1076016735 (cons 1074036569 (cons 1070271145 (cons 3228882139 (nil Nat))))))))) 0 (cons 981744450 (cons 985020938 (cons 1006910005 (cons 1011759127 (nil Nat))))) 8 4295) = (cons 3200838222 (cons 1066273299 (cons 3196473964 (cons 3209887400 (cons 1062403081 (cons 1063144559 (cons 1051556242 (cons 3218877293 (nil Nat)))))))))),
+  proof: reflexivity{},
+  axioms: []
+}
+
+theorem{
+  name: norm_row_1,
+  parameters: [],
+  statement: ((Engine.Stage.Norm::normRow (Engine.Word::joined (cons 1008574955 (cons 3115234819 (cons 3144598486 (cons 997675604 (cons 3142130267 (cons 1007014183 (cons 1006228950 (cons 1002702344 (cons 964789490 (cons 3155858383 (cons 3155154431 (cons 3131287093 (cons 1003874063 (cons 3139907531 (cons 1008567111 (cons 988353752 (nil Nat))))))))))))))))) (cons 3153920585 (cons 982217307 (cons 1008574215 (cons 3145815577 (cons 1004101407 (cons 994873975 (cons 3147968128 (cons 1002788132 (cons 3150482865 (cons 3132060216 (cons 1001440479 (cons 3155419975 (cons 1005608452 (cons 3141345517 (cons 994218961 (cons 993960284 (nil Nat)))))))))))))))))) 1 (Engine.Word::joined (cons 1073092641 (cons 3200181661 (cons 1064642040 (cons 1051803139 (cons 3214424533 (cons 3188410288 (cons 1073052798 (cons 1070799420 (cons 3213808679 (cons 1049360576 (cons 3209029053 (cons 3213620645 (cons 3215432251 (cons 3197548072 (cons 3172869567 (cons 3215572858 (nil Nat))))))))))))))))) (cons 1073133796 (cons 3221122416 (cons 3190757523 (cons 1059116925 (cons 1065809725 (cons 1067149710 (cons 1060960557 (cons 3206365780 (cons 1064324636 (cons 3218817192 (cons 3211550807 (cons 3213999290 (cons 3215234977 (cons 3217288377 (cons 3206638846 (cons 1066086546 (nil Nat)))))))))))))))))) 32 4295) = (cons 1078318569 (cons 1017854645 (cons 3205843517 (cons 1046419850 (cons 1058794925 (cons 3191725571 (cons 1075601532 (cons 1070783165 (cons 3174717643 (cons 3202115977 (cons 1066465465 (cons 1047130513 (cons 3216426972 (cons 1040204570 (cons 3179142644 (cons 3200937182 (cons 3223260385 (cons 3199567052 (cons 3196881264 (cons 3201583851 (cons 1066768522 (cons 1059216460 (cons 3206283862 (cons 3206432458 (cons 3212150959 (cons 1053075058 (cons 3210032798 (cons 1071371752 (cons 3217668474 (cons 1060943159 (cons 3198184053 (cons 1057454913 (nil Nat)))))))))))))))))))))))))))))))))),
+  proof: reflexivity{},
+  axioms: []
+}
+
+theorem{
+  name: norm_row_2,
+  parameters: [],
+  statement: ((Engine.Stage.Norm::normRow (cons 0 (cons 0 (cons 0 (cons 0 (nil Nat))))) 1 (cons 1065353216 (cons 1065353216 (cons 1065353216 (cons 1065353216 (nil Nat))))) 4 0) = (nil Nat)),
+  proof: reflexivity{},
+  axioms: []
+}
+\end{semanticmodule}
+\end{lexlean}

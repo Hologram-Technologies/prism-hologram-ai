@@ -1,0 +1,57 @@
+\begin{lexlean}{Engine.Stage.Norm}
+\useglossary{lexlean.std.bool@1.2.0}
+\useglossary{lexlean.std.nat@1.2.0}
+\importmodule{Engine.Stage.Binary32}
+\importmodule{Engine.Stage.Gated}
+\importmodule{Engine.Stage.Greedy}
+\importmodule{Engine.Stage.Head}
+\importmodule{Engine.Stage.RmsNorm}
+\title{Natural numbers}
+\begin{semanticmodule}
+definition{
+  name: entriesFrom,
+  parameters: [xs : (List Nat), i : Nat, remaining : Nat],
+  result: (List Nat),
+  body: (match remaining
+    | Nat.zero => (nil Nat)
+    | Nat.succ rest => (cons (prim remainder (Engine.Stage.Gated::gatedEntry (Engine.Stage.Gated::gatedWordAt xs i)) 4294967296 0 : Nat) (cons (prim quotient (Engine.Stage.Gated::gatedEntry (Engine.Stage.Gated::gatedWordAt xs i)) 4294967296 0 : Nat) (entriesFrom xs (i + 1) rest)))),
+  recursive_argument: remaining
+}
+
+definition{
+  name: onesFrom,
+  parameters: [remaining : Nat],
+  result: (List Nat),
+  body: (match remaining
+    | Nat.zero => (nil Nat)
+    | Nat.succ rest => (cons 65536 (cons 0 (onesFrom rest)))),
+  recursive_argument: remaining
+}
+
+definition{
+  name: scaledWord,
+  parameters: [normed : (List Nat), format : Nat, weights : (List Nat), i : Nat],
+  result: Nat,
+  body: (Engine.Stage.Binary32::binary32Round (prim remainder ((Engine.Stage.RmsNorm::rmsNormNegative (Engine.Stage.RmsNorm::rmsNormValueAt normed i)) + (Engine.Stage.Head::headWeightNeg format weights i)) 2 0 : Nat) (prim multiply (Engine.Stage.RmsNorm::rmsNormSize (Engine.Stage.RmsNorm::rmsNormValueAt normed i)) (Engine.Stage.Head::headWeightSize format weights i) : Nat) 165 1280)
+}
+
+definition{
+  name: scaledFrom,
+  parameters: [normed : (List Nat), format : Nat, weights : (List Nat), i : Nat, remaining : Nat],
+  result: (List Nat),
+  body: (match remaining
+    | Nat.zero => (nil Nat)
+    | Nat.succ rest => (cons (scaledWord normed format weights i) (scaledFrom normed format weights (i + 1) rest))),
+  recursive_argument: remaining
+}
+
+definition{
+  name: normRow,
+  parameters: [xs : (List Nat), format : Nat, weights : (List Nat), count : Nat, epsilon : Nat],
+  result: (List Nat),
+  body: (match (Engine.Stage.Greedy::greedySize (Engine.Stage.RmsNorm::rmsNormRun (entriesFrom xs 0 count) (onesFrom count) count epsilon))
+    | Nat.zero => (nil Nat)
+    | Nat.succ less => (scaledFrom (Engine.Stage.RmsNorm::rmsNormRun (entriesFrom xs 0 count) (onesFrom count) count epsilon) format weights 0 count))
+}
+\end{semanticmodule}
+\end{lexlean}

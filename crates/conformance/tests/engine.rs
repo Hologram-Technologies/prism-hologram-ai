@@ -11950,6 +11950,11 @@ fn engine_en_90() {
         "export CARGO_ENCODED_RUSTFLAGS=\"--remap-path-prefix=$PWD=/workspace\"$'\\x1f'\"--remap-path-prefix=$registry=/registry\"",
         "export SOURCE_DATE_EPOCH=0",
         "cargo build --release --locked --target wasm32-unknown-unknown -p hologram-ai-wasm",
+        // Stable cargo hashes the host into every crate's metadata, so on a
+        // host other than amd64 cargo is told the host is amd64's.
+        "if [[ $(uname -m) != x86_64 ]]; then",
+        "sed \"s/^host: .*/host: x86_64-unknown-linux-gnu/\"",
+        "export RUSTC=\"$target/engine-host/rustc\"",
     ] {
         assert!(build.contains(wanted), "engine-build does not `{wanted}`:\n{build}");
     }
@@ -12496,6 +12501,7 @@ fn engine_en_112() {
             .count();
         let mut handed: Vec<String> = Vec::new();
         let (mut opened, mut held, mut ran, mut refused) = (false, 0usize, 0usize, false);
+        let mut mapped = false;
         // The scaling as the page passes it once the loader confirmed it.
         let scaling = match en_49_config(&fixture).scaling {
             exact::RopeScaling::Llama3 {
@@ -12523,6 +12529,47 @@ fn engine_en_112() {
             wasm::release(at);
             let so_far = en_112_said("onnx_so_far", wasm::onnx_so_far());
             let so_far = String::from_utf8(so_far).expect("text");
+            // Once the nodes are read, the module's own layer map is the one
+            // this test reads from the nodes: the page holds a layer by it.
+            if !mapped && !so_far.is_empty() {
+                let said = String::from_utf8(en_112_said("onnx_layers", wasm::onnx_layers()))
+                    .expect("text");
+                let mut lines = said.lines();
+                assert_eq!(
+                    lines.next(),
+                    Some(format!("layers\t{layers}").as_str()),
+                    "{family}: the layer count"
+                );
+                let gather = nodes
+                    .iter()
+                    .find(|n| n.name == "/model/embed_tokens/Gather")
+                    .and_then(|n| n.inputs.first())
+                    .expect("a token gather");
+                assert_eq!(
+                    lines.next(),
+                    Some(format!("embedding\t{gather}").as_str()),
+                    "{family}: the embedding"
+                );
+                let named: Vec<(String, usize)> = lines
+                    .map(|line| {
+                        let (name, l) = line.split_once('\t').expect("a name and a layer");
+                        (name.to_string(), l.parse().expect("a layer"))
+                    })
+                    .collect();
+                for l in 0..layers {
+                    let mut said: Vec<&String> = named
+                        .iter()
+                        .filter(|(n, at)| *at == l && initializers.contains_key(n))
+                        .map(|(n, _)| n)
+                        .collect();
+                    said.sort();
+                    said.dedup();
+                    let mut read = reads(l);
+                    read.sort();
+                    assert_eq!(said, read, "{family}: layer {l}'s weights");
+                }
+                mapped = true;
+            }
             for line in so_far.lines() {
                 let fields: Vec<&str> = line.split('\t').collect();
                 let name = fields[0];
@@ -12758,4 +12805,80 @@ fn row9_real_exports() {
         }
         println!("{key}: {weights} weights, {} sentences, every bit the page's", cases["cases"].as_array().map_or(0, Vec::len));
     }
+}
+
+/// The records `decode_slices` and `decode_slices_of` write, by product
+/// number: each record's bytes, its number, first row and length included.
+fn en_113_records(said: &[u8]) -> std::collections::BTreeMap<u32, Vec<u8>> {
+    let word = |at: usize| u32::from_le_bytes([said[at], said[at + 1], said[at + 2], said[at + 3]]);
+    let mut out = std::collections::BTreeMap::new();
+    let mut at = 0;
+    while at < said.len() {
+        let (number, length) = (word(at), word(at + 8) as usize);
+        out.insert(number, said[at..at + 12 + length].to_vec());
+        at += 12 + length;
+    }
+    out
+}
+
+/// `EN-113`: The page's module writes the slices of any range of product numbers, as decode_slices writes them for one helper of one, so WebGPU can take a layer's seven products when that layer arrives: on GP-19's Qwen3 fixture each layer's range and the head's are exactly decode_slices' records of those numbers, and a model opened with only its first layer held writes layer 0's records and nothing for layer 1
+#[test]
+fn engine_en_113() {
+    let fixture = en_49_fixture("qwen3");
+    let sizes: serde_json::Value = serde_json::from_str(&en_52_open(&fixture)).expect("sizes");
+    let layers = sizes["layers"].as_u64().expect("layers") as u32;
+    let slices = |first: u32, count: u32, held: u32| {
+        assert_eq!(
+            wasm::decode_slices_of(first, count, held),
+            0,
+            "decode_slices_of"
+        );
+        en_113_records(&wasm::last_answer())
+    };
+    assert_eq!(wasm::decode_slices(0, 1), 0, "decode_slices");
+    let all = en_113_records(&wasm::last_answer());
+    assert_eq!(
+        all.len() as u32,
+        7 * layers + 1,
+        "every product and the head"
+    );
+    for l in 0..=layers {
+        let (first, count) = if l < layers {
+            (7 * l, 7)
+        } else {
+            (7 * layers, 1)
+        };
+        let want: std::collections::BTreeMap<u32, Vec<u8>> = all
+            .range(first..first + count)
+            .map(|(n, r)| (*n, r.clone()))
+            .collect();
+        assert_eq!(slices(first, count, u32::MAX), want, "layer {l}'s slices");
+    }
+    // Opened with only the first layer held, as a streamed load opens it.
+    let opening =
+        serde_json::json!({ "config": fixture.config.to_string(), "scaling": null, "held": 1 })
+            .to_string();
+    let at = wasm::given(opening.as_bytes());
+    assert_eq!(
+        wasm::decode_open(at, opening.len() as u32),
+        0,
+        "decode_open with one layer held"
+    );
+    wasm::release(at);
+    let first_layer: std::collections::BTreeMap<u32, Vec<u8>> =
+        all.range(0..7).map(|(n, r)| (*n, r.clone())).collect();
+    assert_eq!(
+        slices(0, 7, u32::MAX),
+        first_layer,
+        "layer 0's slices with one layer held"
+    );
+    assert!(
+        slices(7, 7, u32::MAX).is_empty(),
+        "layer 1's slices before its weights"
+    );
+    // Told every layer is held, the model is read that far again.
+    let second: std::collections::BTreeMap<u32, Vec<u8>> =
+        all.range(7..14).map(|(n, r)| (*n, r.clone())).collect();
+    assert_eq!(slices(7, 7, layers), second, "layer 1's slices once held");
+    assert_eq!(wasm::decode_clear(), 0);
 }

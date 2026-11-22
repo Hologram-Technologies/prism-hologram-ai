@@ -313,6 +313,14 @@ EN-110 routes the module's step, advance and prefill through one `products_for(h
 
 Planted on 2026-11-20: `products_for` answering `decode::Whole` whatever the helpers. Rejected by `gpu_gp_52`: `crates/wasm/src/lib.rs no longer has if helpers > 0 { run(&mut decode::Asked(helped))`. Restored, it passes.
 
+## GP-70, a prompt sent while the model arrives
+
+The page takes a prompt sent during the load. It frames the prompt and asks its budget of the kernel (decision 9) at once. The engine's worker opens once the embedding and the first layer are in. Each later tensor is handed to it as the importer admits it (EN-111), and the prompt goes through each layer as soon as that layer is held (EN-110, EN-112). The handing-in is never awaited on the download's path, so the layers run while the bytes keep coming.
+
+The device is decision 22's before any of the model is computed. It is asked on the widths config.json states and the largest 4-bit codes the UOR index lists, as the built engine would put them. The first token is made only after the whole file's BLAKE3 and decision 28. It is made on the module, because a model read before its last layer cannot hand WebGPU its products: the module has 148 bytes left under EN-26's ceiling, too few for an export that hands one layer's products at a time. WebGPU takes the turn's products after the first token when decision 22 chose it. With no prompt waiting, WebGPU takes every product when the load ends, as before.
+
+`just page-journey` clicks Load and sends "hi" in the same task, so before any byte has arrived, on an isolated page (WebGPU) and on one with no WebGPU. The turn must be the early one, its sixteen tokens the reference's, and the time from the click to the first token recorded. `gpu_gp_70` reads that these pieces are in place and that the journey checks them.
+
 ## GP-58 and GP-59, receipts named by BLAKE3 and checked on any device
 
 Why: Hologram AI's inference is integers only, so the same model, input and
@@ -385,6 +393,62 @@ Planted on 2026-11-20:
 
 | Planted | Result |
 | --- | --- |
+| The page awaits each hand-off to the worker on the download's path (`await session.engine.add(more, now)`) | rejected by `gpu_gp_70`: `site/app/engine/pipeline.mjs no longer has adding = adding.then(() => session.engine.add(more, now));` |
+| none | passed, with GP-19, GP-25, GP-28, GP-41, GP-51, GP-52 and GP-56 |
+
+GP-25 now pins `const generate = turner(session);` and `Object.assign(session, { engine, stops, chat });` in place of `turner({ engine, module, ask, stops, chat })`. The turn exists before the model does, and the engine, stops and template join it when the load ends.
+
 | a probe that skips checking its receipt | rejected: ``pipeline.mjs no longer has `if (checked.verdict !== "confirmed") return { verdict: "not checked", checked };` `` |
 | none | passed |
 
+
+## GP-71, the early turn's layers on WebGPU
+
+When decision 22 chose WebGPU, the page reads the printed kernels before the streamed engine opens. The engine's worker opens WebGPU with the layers held so far and the head. Before each later layer runs, that layer's seven products are placed on WebGPU, from `decode_slices_of` (EN-113) through the GPU worker's `place`, which takes slices after it has opened. So the prefill runs on WebGPU while the file arrives, and the first token's head is computed there too. The journey's early WebGPU visit fails if WebGPU held no product when the load ended. `gpu_gp_71` reads that these pieces are in place.
+
+Planted on 2026-11-21: the streamed engine running a newly held layer without first handing its products to WebGPU (`void onHeld`). Rejected by `gpu_gp_71`: `site/app/engine/integer.mjs no longer has if (now > layers) await onHeld(layers, now);`. Restored, it passes.
+
+## GP-61, addresses past 2 GiB
+
+Found on 2026-11-21 by row 15 on the published page: Llama 3.2 1B on WebGPU
+stopped at `the WebGPU worker did not open: slices_hold: WrongSize`, while its
+CPU run and Qwen3-0.6B on both devices passed. The module's memory holds
+Llama's weights and then the copy of every product's rows it hands the WebGPU
+worker, about 2.1 GB together, so the copy's address is past 2^31. A wasm32
+address is unsigned, but an export returns it to JavaScript as a signed
+number: past 2 GiB it is negative, and `slice` reads a negative start from
+the end, so the page read other bytes, which the WebGPU worker could not
+parse. The same held for the address `allocate` returns and the addresses
+the module passes when it asks for a product. Qwen3-0.6B's weights are half
+the size and never reached it.
+
+`moduleOf` (`site/app/engine/loader.mjs`) now reads every address and length
+the module gives as unsigned where it enters.
+
+| Claim | Evidence | Kind |
+| --- | --- | --- |
+| An answer, an allocation and a product's addresses past 2 GiB are read at the right place | `gpu_gp_61`: a stand-in module whose answer lies at 0xFFFFFFFC and which asks for a product at 0x80000020 and 0xFFFFFFF0 | tested |
+| Llama 3.2 1B runs on WebGPU on the published page | row 15, rerun once this is deployed | open |
+
+### The gate: `cargo test -p repo-conformance --test gpu gpu_gp_61`
+
+Planted on 2026-11-21:
+
+| Planted | Result |
+| --- | --- |
+| the loader as before, every address read signed | rejected: `an answer past 2 GiB was read at other bytes: {"answer":[7,7,7,7],"asked":{"at":-2147483616,...,"out":-16}}` |
+| none | passed |
+
+## GP-33, the same integers on WebGPU and on the CPU over 256 tokens of three prompts
+
+Why: row 15 asks that CPU and GPU give the same integers over 256 tokens of three prompts. GP-56 compares sixteen tokens of one prompt; a difference that shows only later in a run (a long attention row, a position past the first few) would pass it.
+
+How: the journey serves GP-19's export a second time with no stop id named in `config.json` or `generation_config.json`, and its tokenizer has none, so a turn stops only at its budget. On the page reloaded under its worker, cross-origin isolated, it runs "hi", "What is two plus two?" and "Name three colours." to 256 tokens each, first on WebGPU with every product there, then on the CPU. For each prompt it then asks decision 32 to probe the last layer's residual at the last position, which replays the turn.
+
+| Claim | Evidence | Kind |
+| --- | --- | --- |
+| Every one of the 768 tokens on WebGPU is the CPU's, with each prompt's output label (BLAKE3 of its tokens) and last-layer residual (BLAKE3 of its words) the same on both | `just page-journey`, GP-33's visit | tested on CI (SwiftShader) |
+| The journey checks it | `gpu_gp_33` | tested |
+| The same on a real model | Qwen3-0.6B is not run here; that run is by hand, and not yet made | not run |
+
+Planted defects are not recorded yet: this section is written before the first CI run of the visit.
