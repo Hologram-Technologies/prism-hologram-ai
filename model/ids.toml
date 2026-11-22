@@ -1132,3 +1132,9 @@ id = "KN-93"
 level = "build"
 suite = "kernel"
 statement = "A q4 product is defined in LexLean, not Rust: Engine.Stage.Q4Product::product puts the input on KN-61's sixteen-bit codes and group powers, multiplies each code by its four-bit weight less the block's zero point (eight, or packed) and by the block's f16 or binary32 scale, exactly, each group at its own power, and rounds each row once by KN-62's Binary32::round, as cpu-decode's products through crates/exact's q4_product_with; Lean proves every row is a word and the product gives one output a row, and evaluates products that the kernel test replays through q4_product_with"
+
+[[id]]
+id = "KN-96"
+level = "build"
+suite = "kernel"
+statement = "A layer's norm is defined in LexLean, not Rust: Engine.Stage.Norm::normRow puts each binary32 value on units of 2^-16 by KN-90's entry, takes KN-85's RMS norm with unit weights, and multiplies each result by its f16 or binary32 norm weight exactly and rounds once by KN-62's Binary32::round, refusing a row whose root is 0, as cpu-decode's norm does; Lean proves every output is a word and a row gives one word a value, and evaluates rows that the kernel test replays through crates/exact's rms_norm and round_exact"
