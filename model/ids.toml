@@ -828,6 +828,12 @@ suite = "gpu"
 statement = "Prefix reuse is token-identical and timed: on WebGPU and on the CPU, a second turn of the same text is answered reuse by decision 27 for the chat frame's head, computes only the positions after it, and gives exactly the first turn's tokens, each turn reporting its time to first token"
 
 [[id]]
+id = "GP-33"
+level = "build"
+suite = "gpu"
+statement = "On a cross-origin-isolated page the integer engine gives the same integers on WebGPU as on the CPU over 256 tokens of each of three prompts: for GP-19's export with no stop id named, so each turn runs to its budget, every one of the 768 tokens on WebGPU, with every product there, is the CPU's, each turn's output label (the BLAKE3 of its tokens' bytes) is the CPU's, and the last layer's residual at the last position, probed by decision 32 as an exact replay, has the CPU's BLAKE3"
+
+[[id]]
 id = "EN-60"
 level = "build"
 suite = "engine"
@@ -1163,9 +1169,3 @@ id = "KN-100"
 level = "build"
 suite = "kernel"
 statement = "The residual stream's add runs on WebGPU in integers only, as a kernel defined in LexLean: residualAdd adds two binary32 words exactly and rounds the sum once to nearest even, zero as +0, past the largest finite as infinity, as Engine.Stage.Residual's addWord does; decision 48 prints it as kernel 7, Lean checks the guest prints it exactly as renderKernel does, and Lean runs it over eight fixture pairs (a plain sum, a cancellation to +0, a tie to even, subnormals, an overflow, a sign change, -0 plus 0 and a one-ulp cancellation) and gets Engine.Stage.Residual's addFrom of them, evaluated at those fixtures and not for every input"
-
-[[id]]
-id = "GP-33"
-level = "build"
-suite = "gpu"
-statement = "On a cross-origin-isolated page the integer engine gives the same integers on WebGPU as on the CPU over 256 tokens of each of three prompts: for GP-19's export with no stop id named, so each turn runs to its budget, every one of the 768 tokens on WebGPU, with every product there, is the CPU's, each turn's output label (the BLAKE3 of its tokens' bytes) is the CPU's, and the last layer's residual at the last position, probed by decision 32 as an exact replay, has the CPU's BLAKE3"
