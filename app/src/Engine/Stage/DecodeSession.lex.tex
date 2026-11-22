@@ -4,6 +4,7 @@
 \useglossary{prism.arch@1.0.0}
 \importmodule{Engine.Blake3}
 \importmodule{Engine.Stage.Decode}
+\importmodule{Engine.Stage.Layer}
 \importmodule{Engine.Stream}
 \title{Natural numbers}
 \begin{semanticmodule}
@@ -89,6 +90,13 @@ definition{
   result: Guest,
   body: (record Guest {run := (record Engine.Stage.Decode::Run {phase := (guestPhase m g kind a b c d data named), admitted := (if (bypass g kind named) then (project (project g run) admitted) else (project (Engine.Stage.Decode::sessionStep m (project g run) kind a b c d data) admitted)), pages := (if (bypass g kind named) then (project (project g run) pages) else (project (Engine.Stage.Decode::sessionStep m (project g run) kind a b c d data) pages)), capacity := (if (bypass g kind named) then (project (project g run) capacity) else (project (Engine.Stage.Decode::sessionStep m (project g run) kind a b c d data) capacity)), last := (if (bypass g kind named) then (project (project g run) last) else (project (Engine.Stage.Decode::sessionStep m (project g run) kind a b c d data) last)), fed := (if (bypass g kind named) then (project (project g run) fed) else (project (Engine.Stage.Decode::sessionStep m (project g run) kind a b c d data) fed))}), hashing := (if (kind =? 6) then (Engine.Stream::feed (project g hashing) data) else (if (kind =? 2) then (Engine.Stream::initialState) else (project g hashing)))}),
   axioms: [Quot.sound, propext]
+}
+
+definition{
+  name: emptyModel,
+  parameters: [],
+  result: Engine.Stage.Decode::Model,
+  body: (record Engine.Stage.Decode::Model {shape := (record Engine.Stage.Layer::Shape {hidden := 0, heads := 0, kvHeads := 0, headDim := 0, ff := 0, epsilon := 0, root := 0, frequencies := (nil Nat)}), vocab := 0, dense := 0, embedding := (nil Nat), layers := (nil Engine.Stage.Layer::Weights), finalNorm := (nil Nat)})
 }
 \end{semanticmodule}
 \end{lexlean}

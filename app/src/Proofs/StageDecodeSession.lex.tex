@@ -172,13 +172,6 @@ theorem{
 }
 
 definition{
-  name: emptyModel,
-  parameters: [],
-  result: Engine.Stage.Decode::Model,
-  body: (record Engine.Stage.Decode::Model {shape := (record Engine.Stage.Layer::Shape {hidden := 0, heads := 0, kvHeads := 0, headDim := 0, ff := 0, epsilon := 0, root := 0, frequencies := (nil Nat)}), vocab := 0, dense := 0, embedding := (nil Nat), layers := (nil Engine.Stage.Layer::Weights), finalNorm := (nil Nat)})
-}
-
-definition{
   name: admitting,
   parameters: [],
   result: Engine.Stage.DecodeSession::Guest,
@@ -189,7 +182,7 @@ definition{
   name: pageThenAdmit,
   parameters: [named : Engine.Blake3::Digest],
   result: Engine.Stage.DecodeSession::Guest,
-  body: (Engine.Stage.DecodeSession::guestStep (emptyModel) (Engine.Stage.DecodeSession::guestStep (emptyModel) (Engine.Stage.DecodeSession::guestStep (emptyModel) (admitting) 6 0 0 0 0 (Engine.Stream::pattern 0 30) named) 6 0 0 0 0 (Engine.Stream::pattern 30 34) named) 2 1651269995 25907 58 1 (nil Nat) named),
+  body: (Engine.Stage.DecodeSession::guestStep (Engine.Stage.DecodeSession::emptyModel) (Engine.Stage.DecodeSession::guestStep (Engine.Stage.DecodeSession::emptyModel) (Engine.Stage.DecodeSession::guestStep (Engine.Stage.DecodeSession::emptyModel) (admitting) 6 0 0 0 0 (Engine.Stream::pattern 0 30) named) 6 0 0 0 0 (Engine.Stream::pattern 30 34) named) 2 1651269995 25907 58 1 (nil Nat) named),
   axioms: [Quot.sound, propext]
 }
 
