@@ -66,7 +66,15 @@ definition{
 
 definition{
   name: sessionGuestPhase,
-  parameters: [r : SessionRun, kind : Nat, a : Nat, b : Nat, c : Nat, d : Nat, named : Engine.Blake3::Digest],
+  parameters: [
+    r : SessionRun,
+    kind : Nat,
+    a : Nat,
+    b : Nat,
+    c : Nat,
+    d : Nat,
+    named : Engine.Blake3::Digest
+  ],
   result: Nat,
   body: (if (kind =? 6) then (if ((project r phase) =? 1) then 1 else (sessionGuestFailed (project r phase))) else (if ((sessionGuestBypass r kind named) =? 1) then (sessionGuestFailed (project r phase)) else (Engine.Session::sessionPhase (project r phase) (project r admitted) (project r pages) (project r position) (project r capacity) kind a b c d))),
   axioms: [Quot.sound, propext]

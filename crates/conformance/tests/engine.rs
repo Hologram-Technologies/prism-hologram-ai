@@ -12833,7 +12833,7 @@ fn engine_en_113() {
     assert_eq!(wasm::decode_clear(), 0);
 }
 
-/// `EN-120`: A history of session requests replays: decision 55 reads up to 255 requests (open, admit a page, prompt, generate, close, page chunk), each its kind, four arguments, up to 16 bytes of data and the BLAKE3 digest it names, runs them in order through KN-99's guest step from a closed session, and answers the phase, pages admitted, pages, position and last token it leaves; replaying one history then another is replaying them joined, for every state and every split, and evaluates three histories, the claims replay each through the compiled guest, and a request whose length is not 2 + 66 per request, or that holds none, answers invalid request
+/// `EN-120`: A history of session requests replays in the guest, as a replay of the session protocol and not of inference: decision 55 reads up to 255 requests (open, admit a page, prompt, generate, close, page chunk), each its kind, four arguments, up to 16 bytes of page data and the BLAKE3 digest it names, and runs them in order through Engine.SessionGuest's model-free step from a closed session: KN-45's counters for every kind, each page chunk folded into KN-60's BLAKE3 stream, and a page admitted only under the digest the stream gives, else the session fails; it answers the phase, pages admitted, pages and position; replaying the first k requests and then the next m is replaying k plus m from the start, for every state and split, and three histories are evaluated and replayed by the claims through the compiled guest; a request whose length is not 2 + 66 per request, or that holds none, answers invalid request
 #[test]
 fn engine_en_120() {
     let read = |path: &str| {
@@ -12850,8 +12850,9 @@ fn engine_en_120() {
         "decision 55 must check its length, 66 bytes a request"
     );
     assert!(
-        replay.contains("(replay (Engine.Stage.DecodeSession::guestStep (Engine.Stage.DecodeSession::emptyModel) g"),
-        "the replay must run KN-99's guest step"
+        replay.contains("(Engine.SessionGuest::sessionGuestStep r (kindAt value i)")
+            && !replay.contains("Engine.Stage."),
+        "the replay must run the model-free guest step, with no stage in the guest"
     );
     let proofs = read("app/src/Proofs/Replay.lex.tex");
     let cut = proofs
@@ -12871,7 +12872,7 @@ fn engine_en_120() {
         })
         .expect("replay_cut");
     assert!(
-        cut.contains("statement: ((Kernel.Replay::replay (Kernel.Replay::replay g early) later) = (Kernel.Replay::replay g (Kernel.Replay::followedBy early later))),")
+        cut.contains("statement: ((Kernel.Replay::replayFrom m (Kernel.Replay::replayFrom k r value count i) value count (indexAfter k i)) = (Kernel.Replay::replayFrom (stepsThen k m) r value count i)),")
             && cut.contains("proof: induction{"),
         "replay_cut must hold for every state and split, by induction:
 {cut}"
@@ -12906,7 +12907,9 @@ fn engine_en_120() {
         );
         let request = claim["request"].as_str().expect("a request");
         let (_, state) = row
-            .split_once(&format!("(Kernel.Replay::replayState 0x{request}) = "))
+            .split_once(&format!(
+                "(numbers (Kernel.Replay::replayState 0x{request})) = "
+            ))
             .unwrap_or_else(|| panic!("replay_row_{i} must evaluate claim {i}'s request"));
         let numbers: Vec<&str> = state
             .split("(cons ")

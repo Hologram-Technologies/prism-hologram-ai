@@ -98,7 +98,13 @@ definition{
 
 definition{
   name: replayFrom,
-  parameters: [steps : Nat, r : Engine.SessionGuest::SessionRun, value : Bytes, count : Nat, i : Nat],
+  parameters: [
+    steps : Nat,
+    r : Engine.SessionGuest::SessionRun,
+    value : Bytes,
+    count : Nat,
+    i : Nat
+  ],
   result: Engine.SessionGuest::SessionRun,
   body: (match steps
     | Nat.zero => r
