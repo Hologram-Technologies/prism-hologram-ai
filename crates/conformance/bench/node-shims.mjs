@@ -64,7 +64,23 @@ const { NodeWebWorker } = await import(workerData.shims);
 globalThis.Worker = NodeWebWorker;
 globalThis.location = { href: workerData.href };
 globalThis.self = globalThis;
-globalThis.postMessage = (message, transfer) => parentPort.postMessage(message, transfer);
+// BENCH_LOG_SLICES (a diagnosis, never set for a measured run): every wasm
+// instance this thread makes, and their memory sizes when it reports an error.
+const instances = [];
+if (process.env.BENCH_LOG_SLICES) {
+  const Instance = WebAssembly.Instance;
+  WebAssembly.Instance = function (...a) { const i = new Instance(...a); instances.push(i); return i; };
+  WebAssembly.Instance.prototype = Instance.prototype;
+  const instantiate = WebAssembly.instantiate;
+  WebAssembly.instantiate = async (...a) => { const r = await instantiate(...a); instances.push(r.instance ?? r); return r; };
+}
+const sizes = () => instances.map((i) => i.exports?.memory?.buffer?.byteLength ?? null);
+globalThis.postMessage = (message, transfer) => {
+  if (process.env.BENCH_LOG_SLICES && ((typeof message === "string" && message !== "ready") || message?.error)) {
+    console.error("[shim] " + workerData.url.split("/").pop() + " reports " + JSON.stringify(typeof message === "string" ? message : message.error) + "; its wasm memories are " + JSON.stringify(sizes()) + " bytes");
+  }
+  parentPort.postMessage(message, transfer);
+};
 parentPort.on("message", (data) => globalThis.onmessage?.({ data }));
 await import(workerData.url);
 `;
@@ -73,8 +89,15 @@ export class NodeWebWorker {
   constructor(url) {
     this.thread = new ThreadWorker(new URL(`data:text/javascript,${encodeURIComponent(BOOT)}`), { workerData: { url: String(url), href: globalThis.location.href, shims: import.meta.url } });
     this.thread.on("message", (data) => this.onmessage?.({ data }));
-    this.thread.on("error", (error) => this.onerror?.({ message: error.message }));
+    this.thread.on("error", (error) => {
+      // BENCH_LOG_SLICES: a diagnosis, never set for a measured run.
+      if (process.env.BENCH_LOG_SLICES) console.error(`[shim] worker ${url} failed: ${error.stack ?? error.message}`);
+      this.onerror?.({ message: error.message });
+    });
   }
-  postMessage(message, transfer = []) { this.thread.postMessage(message, transfer); }
+  postMessage(message, transfer = []) {
+    if (process.env.BENCH_LOG_SLICES && message?.slices) console.error(`[shim] a helper is handed ${message.slices.byteLength} bytes of slices, input at ${message.input}, rows at ${message.rows}, widest ${message.widest}`);
+    this.thread.postMessage(message, transfer);
+  }
   terminate() { return this.thread.terminate(); }
 }

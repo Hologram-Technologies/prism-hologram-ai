@@ -126,7 +126,7 @@ async function row15(path, note) {
   const s = r.summary, g = r.webgpu, c = r.cpu;
   const legs = (x, name) => x.turns ? `${name}: ${x.turns.map((t) => `${t.name} ${t.tokens} tokens in ${fixed(t.seconds, 0)} s`).join(", ")}` : `${name}: did not run (${x.error})`;
   const verdict = s.error
-    ? `Not passed: ${s.error}; the CPU leg ran, so nothing was compared across devices`
+    ? `Not passed: ${s.error}. ${s.gpuChecksCpu?.length ? `A second WebGPU page opened and replayed the CPU's ${s.gpuChecksCpu.length} receipts: ${s.gpuChecksCpu.join(", ")}, so WebGPU gave the CPU's tokens; no WebGPU receipts exist for the CPU to check` : "The CPU leg ran, so nothing was compared across devices"}`
     : `Model label equal on both devices: ${s.modelLabelEqual}; every input label equal: ${s.inputLabelsEqual}; every output label equal: ${s.outputLabelsEqual}; the CPU's generate.check of WebGPU's three receipts: ${s.cpuChecksGpu.join(", ")}; WebGPU's of the CPU's three: ${s.gpuChecksCpu.join(", ")}`;
   await write({
     id: `OPEN-ROW15-${keyOf(r.model)}-Z13`,
