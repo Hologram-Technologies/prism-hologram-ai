@@ -4898,7 +4898,7 @@ fn kernel_kn_49() {
             (q4(0, 0, 5, 128), "invalid request"),
             (q4(0, 0, 4, 128)[..16].to_vec(), "invalid request"),
             (
-                vec![48, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                vec![48, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
                 "invalid request",
             ),
             (
@@ -7548,7 +7548,7 @@ fn kernel_kn_101() {
                 "invalid request",
             ),
             (
-                vec![48, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                vec![48, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
                 "invalid request",
             ),
         ],
@@ -7631,6 +7631,82 @@ fn kernel_kn_102() {
             ),
             (
                 vec![48, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0],
+                "invalid request",
+            ),
+        ],
+    );
+}
+
+/// `KN-103`: The greedy pick runs on WebGPU in integers only, as a kernel defined in LexLean: one pass of greedyStep gives, for each block of 64 candidates, the candidate whose logit has the largest key, the earliest on a tie, in KN-55's order of binary32 bits, reading the logits' indices directly on the first pass and the previous pass's picks after it; decision 48 prints it as kernel 10, with the count and the pass read from a shape buffer, Lean checks the guest prints it exactly as renderKernel does, and Lean runs two passes over 100 fixture logits (a tie of the largest across two blocks, -0 and +0, a large negative) and gets Engine.Stage.Greedy's greedy token, evaluated at those logits and not for every input
+#[test]
+fn kernel_kn_103() {
+    assert_proofs_are_gated();
+    assert_pinned(
+        &model("app/src/Proofs/GpuCodeGreedy.lex.tex"),
+        "greedy_step_code_prints_tree",
+        "((Engine.Code::renderKernelC 4 9 (record Engine.Code::Pieces {p0 := (Engine.Code::greedyStepCode0), p1 := (Engine.Code::greedyStepCode1), p2 := (Engine.Code::greedyStepCode2), p3 := (Engine.Code::greedyStepCode3), p4 := (Engine.Code::greedyStepCode4), p5 := 0x, p6 := 0x, p7 := 0x, p8 := 0x, p9 := 0x, p10 := 0x, p11 := 0x, p12 := 0x, p13 := 0x, p14 := 0x, p15 := 0x, p16 := 0x, p17 := 0x, p18 := 0x, p19 := 0x, p20 := 0x, p21 := 0x, p22 := 0x, p23 := 0x, p24 := 0x, p25 := 0x, p26 := 0x, p27 := 0x, p28 := 0x, p29 := 0x, p30 := 0x, p31 := 0x}) 0x) = (Engine.Gpu::renderKernel 4 9 (Engine.Gpu::greedyStep)))",
+        "Quot.sound, propext",
+    );
+    assert_pinned(
+        &model("app/src/Proofs/GpuGreedy.lex.tex"),
+        "greedy_passes_match_stage",
+        "((Engine.Stage.Greedy::nth (greedyPass (cons 2147483648 (cons 0 (cons 1080039792 (cons 1081116165 (cons 3230791785 (cons 1092091904 (cons 1070754572 (cons 3233911748 (cons 3220255530 (cons 1086818081 (cons 1086229116 (cons 3234020144 (cons 3235243374 (cons 3230537294 (cons 1084750735 (cons 3237173072 (cons 3230446806 (cons 3234404419 (cons 3233719859 (cons 1052763585 (cons 3231847740 (cons 3216602565 (cons 1081002048 (cons 1080318193 (cons 3215851719 (cons 1083342916 (cons 1066696402 (cons 1084712786 (cons 3229651598 (cons 3221619832 (cons 1067746988 (cons 1088703541 (cons 1072847925 (cons 3201252537 (cons 3229549774 (cons 3227511310 (cons 3230762088 (cons 1090061509 (cons 1086713475 (cons 1086981129 (cons 1055525201 (cons 1079337662 (cons 3226494246 (cons 3197565305 (cons 3233119127 (cons 3215166870 (cons 3229432661 (cons 3234648026 (cons 1087816032 (cons 3234758532 (cons 1084242054 (cons 1078746739 (cons 3234980964 (cons 3195224579 (cons 1090380269 (cons 1090078214 (cons 1065460664 (cons 1082862237 (cons 1079357142 (cons 3226810751 (cons 1061980849 (cons 1069975651 (cons 3218667763 (cons 1084445657 (cons 3211034705 (cons 1082096148 (cons 3235832173 (cons 3210854174 (cons 3236511644 (cons 1075207179 (cons 1092091904 (cons 1060242408 (cons 1065741373 (cons 1073404999 (cons 3230317007 (cons 3219714596 (cons 1067503200 (cons 1075170044 (cons 3220546003 (cons 3199816234 (cons 3224192448 (cons 1063151542 (cons 1077162556 (cons 3224395202 (cons 1077768148 (cons 1085451454 (cons 1058357262 (cons 1089860451 (cons 3225621108 (cons 1087820031 (cons 3231899104 (cons 3222001594 (cons 1084373640 (cons 3236909408 (cons 1072331304 (cons 1086201141 (cons 1088639817 (cons 1077579266 (cons 3223201164 (cons 4048155338 (nil Nat))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (greedyPass (cons 2147483648 (cons 0 (cons 1080039792 (cons 1081116165 (cons 3230791785 (cons 1092091904 (cons 1070754572 (cons 3233911748 (cons 3220255530 (cons 1086818081 (cons 1086229116 (cons 3234020144 (cons 3235243374 (cons 3230537294 (cons 1084750735 (cons 3237173072 (cons 3230446806 (cons 3234404419 (cons 3233719859 (cons 1052763585 (cons 3231847740 (cons 3216602565 (cons 1081002048 (cons 1080318193 (cons 3215851719 (cons 1083342916 (cons 1066696402 (cons 1084712786 (cons 3229651598 (cons 3221619832 (cons 1067746988 (cons 1088703541 (cons 1072847925 (cons 3201252537 (cons 3229549774 (cons 3227511310 (cons 3230762088 (cons 1090061509 (cons 1086713475 (cons 1086981129 (cons 1055525201 (cons 1079337662 (cons 3226494246 (cons 3197565305 (cons 3233119127 (cons 3215166870 (cons 3229432661 (cons 3234648026 (cons 1087816032 (cons 3234758532 (cons 1084242054 (cons 1078746739 (cons 3234980964 (cons 3195224579 (cons 1090380269 (cons 1090078214 (cons 1065460664 (cons 1082862237 (cons 1079357142 (cons 3226810751 (cons 1061980849 (cons 1069975651 (cons 3218667763 (cons 1084445657 (cons 3211034705 (cons 1082096148 (cons 3235832173 (cons 3210854174 (cons 3236511644 (cons 1075207179 (cons 1092091904 (cons 1060242408 (cons 1065741373 (cons 1073404999 (cons 3230317007 (cons 3219714596 (cons 1067503200 (cons 1075170044 (cons 3220546003 (cons 3199816234 (cons 3224192448 (cons 1063151542 (cons 1077162556 (cons 3224395202 (cons 1077768148 (cons 1085451454 (cons 1058357262 (cons 1089860451 (cons 3225621108 (cons 1087820031 (cons 3231899104 (cons 3222001594 (cons 1084373640 (cons 3236909408 (cons 1072331304 (cons 1086201141 (cons 1088639817 (cons 1077579266 (cons 3223201164 (cons 4048155338 (nil Nat))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (nil Nat) 100 1 2) 2 0 1) 0) = (Engine.Stage.Greedy::greedy (cons 2147483648 (cons 0 (cons 1080039792 (cons 1081116165 (cons 3230791785 (cons 1092091904 (cons 1070754572 (cons 3233911748 (cons 3220255530 (cons 1086818081 (cons 1086229116 (cons 3234020144 (cons 3235243374 (cons 3230537294 (cons 1084750735 (cons 3237173072 (cons 3230446806 (cons 3234404419 (cons 3233719859 (cons 1052763585 (cons 3231847740 (cons 3216602565 (cons 1081002048 (cons 1080318193 (cons 3215851719 (cons 1083342916 (cons 1066696402 (cons 1084712786 (cons 3229651598 (cons 3221619832 (cons 1067746988 (cons 1088703541 (cons 1072847925 (cons 3201252537 (cons 3229549774 (cons 3227511310 (cons 3230762088 (cons 1090061509 (cons 1086713475 (cons 1086981129 (cons 1055525201 (cons 1079337662 (cons 3226494246 (cons 3197565305 (cons 3233119127 (cons 3215166870 (cons 3229432661 (cons 3234648026 (cons 1087816032 (cons 3234758532 (cons 1084242054 (cons 1078746739 (cons 3234980964 (cons 3195224579 (cons 1090380269 (cons 1090078214 (cons 1065460664 (cons 1082862237 (cons 1079357142 (cons 3226810751 (cons 1061980849 (cons 1069975651 (cons 3218667763 (cons 1084445657 (cons 3211034705 (cons 1082096148 (cons 3235832173 (cons 3210854174 (cons 3236511644 (cons 1075207179 (cons 1092091904 (cons 1060242408 (cons 1065741373 (cons 1073404999 (cons 3230317007 (cons 3219714596 (cons 1067503200 (cons 1075170044 (cons 3220546003 (cons 3199816234 (cons 3224192448 (cons 1063151542 (cons 1077162556 (cons 3224395202 (cons 1077768148 (cons 1085451454 (cons 1058357262 (cons 1089860451 (cons 3225621108 (cons 1087820031 (cons 3231899104 (cons 3222001594 (cons 1084373640 (cons 3236909408 (cons 1072331304 (cons 1086201141 (cons 1088639817 (cons 1077579266 (cons 3223201164 (cons 4048155338 (nil Nat)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))",
+        "",
+    );
+    assert_pinned(
+        &model("app/src/Proofs/GpuGreedy.lex.tex"),
+        "greedy_first_pass_words",
+        "((greedyPass (cons 2147483648 (cons 0 (cons 1080039792 (cons 1081116165 (cons 3230791785 (cons 1092091904 (cons 1070754572 (cons 3233911748 (cons 3220255530 (cons 1086818081 (cons 1086229116 (cons 3234020144 (cons 3235243374 (cons 3230537294 (cons 1084750735 (cons 3237173072 (cons 3230446806 (cons 3234404419 (cons 3233719859 (cons 1052763585 (cons 3231847740 (cons 3216602565 (cons 1081002048 (cons 1080318193 (cons 3215851719 (cons 1083342916 (cons 1066696402 (cons 1084712786 (cons 3229651598 (cons 3221619832 (cons 1067746988 (cons 1088703541 (cons 1072847925 (cons 3201252537 (cons 3229549774 (cons 3227511310 (cons 3230762088 (cons 1090061509 (cons 1086713475 (cons 1086981129 (cons 1055525201 (cons 1079337662 (cons 3226494246 (cons 3197565305 (cons 3233119127 (cons 3215166870 (cons 3229432661 (cons 3234648026 (cons 1087816032 (cons 3234758532 (cons 1084242054 (cons 1078746739 (cons 3234980964 (cons 3195224579 (cons 1090380269 (cons 1090078214 (cons 1065460664 (cons 1082862237 (cons 1079357142 (cons 3226810751 (cons 1061980849 (cons 1069975651 (cons 3218667763 (cons 1084445657 (cons 3211034705 (cons 1082096148 (cons 3235832173 (cons 3210854174 (cons 3236511644 (cons 1075207179 (cons 1092091904 (cons 1060242408 (cons 1065741373 (cons 1073404999 (cons 3230317007 (cons 3219714596 (cons 1067503200 (cons 1075170044 (cons 3220546003 (cons 3199816234 (cons 3224192448 (cons 1063151542 (cons 1077162556 (cons 3224395202 (cons 1077768148 (cons 1085451454 (cons 1058357262 (cons 1089860451 (cons 3225621108 (cons 1087820031 (cons 3231899104 (cons 3222001594 (cons 1084373640 (cons 3236909408 (cons 1072331304 (cons 1086201141 (cons 1088639817 (cons 1077579266 (cons 3223201164 (cons 4048155338 (nil Nat))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (nil Nat) 100 1 2) = (cons 5 (cons 70 (nil Nat))))",
+        "",
+    );
+    let gpu = model("app/src/Engine/Gpu.lex.tex");
+    let found = declaration(&gpu, "greedyStep");
+    assert!(
+        found.contains("parameters: []") && found.contains("result: Stmt"),
+        "greedyStep must be one kernel tree:\n{found}"
+    );
+    let render = model("app/src/Kernel/Render.lex.tex");
+    let render = declaration(&render, "renderText");
+    assert!(
+        render.contains("(if ((Kernel.Wire::fieldAt value 1 1) =? 10) then (Engine.Code::renderKernelC 4 9 (record Engine.Code::Pieces {p0 := (Engine.Code::greedyStepCode0)"),
+        "decision 48 must print greedyStep's checked code as kernel 10:\n{render}"
+    );
+    let claims: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(root().join("crates/conformance/tests/kernel/claims/048.json"))
+            .expect("the claims the crates make of the kernel"),
+    )
+    .expect("048.json is JSON");
+    let mut text = String::new();
+    for piece in 0u8.. {
+        let request: String = [48u8, 10, 0, piece, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let answer = claims["claims"]
+            .as_array()
+            .expect("a list of claims")
+            .iter()
+            .find(|one| one["request"].as_str() == Some(request.as_str()))
+            .and_then(|one| one["answer"].as_str())
+            .unwrap_or_else(|| panic!("no claim for decision 48's {request}"));
+        if answer.is_empty() {
+            break;
+        }
+        text.push_str(answer);
+    }
+    assert!(
+        !text.is_empty() && !text.contains("f32") && !text.contains("f16"),
+        "greedyStep must be integers only:\n{text}"
+    );
+    assert_claimed(
+        48,
+        &[
+            (
+                vec![48, 10, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                "invalid request",
+            ),
+            (
+                vec![48, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0],
                 "invalid request",
             ),
         ],

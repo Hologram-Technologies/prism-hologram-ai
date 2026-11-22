@@ -683,3 +683,10 @@ Feature: kernel
     When Lean checks embedding_gather_code_prints_tree and embedding_gather_matches_stage_0, embedding_gather_matches_stage_1, and the app recipe replays decision 48's claims for kernel 9 through the compiled guest
     Then the guest prints renderKernel's text of the tree, and the kernel's words for both fixture rows are Engine.Stage.Embedding's halfRow of the table
     And the printed text names no f32 or f16
+
+  @KN-103 @build
+  Scenario: The greedy pick runs on WebGPU in integers only, as a kernel defined in LexLean: one pass of greedyStep gives, for each block of 64 candidates, the candidate whose logit has the largest key, the earliest on a tie, in KN-55's order of binary32 bits, reading the logits' indices directly on the first pass and the previous pass's picks after it; decision 48 prints it as kernel 10, with the count and the pass read from a shape buffer, Lean checks the guest prints it exactly as renderKernel does, and Lean runs two passes over 100 fixture logits (a tie of the largest across two blocks, -0 and +0, a large negative) and gets Engine.Stage.Greedy's greedy token, evaluated at those logits and not for every input
+    Given app/src/Engine/Gpu.lex.tex's greedyStep and the guest's byte code of it in app/src/Engine/Code.lex.tex
+    When Lean checks greedy_step_code_prints_tree and greedy_passes_match_stage, greedy_first_pass_words, and the app recipe replays decision 48's claims for kernel 10 through the compiled guest
+    Then the guest prints renderKernel's text of the tree, and two passes over the fixture logits pick Engine.Stage.Greedy's greedy token
+    And the printed text names no f32 or f16
