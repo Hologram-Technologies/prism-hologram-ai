@@ -662,3 +662,10 @@ Feature: kernel
     When lexlean verify checks Proofs.StageDecodeSession in the gate
     Then page_chunks_compose, page_chunk_keeps_admitting, guest_refuses_unnamed_pages, guest_refuses_other_hashes, guest_ready_only_with_every_page and guest_admits_as_the_session hold for every model and state
     And page_row_0 admits the 64-byte page under the digest kernel_kn_99 reads from KN-60's official vector, and page_row_1 fails the session under that digest with one bit changed
+
+  @KN-100 @build
+  Scenario: The residual stream's add runs on WebGPU in integers only, as a kernel defined in LexLean: residualAdd adds two binary32 words exactly and rounds the sum once to nearest even, zero as +0, past the largest finite as infinity, as Engine.Stage.Residual's addWord does; decision 48 prints it as kernel 7, Lean checks the guest prints it exactly as renderKernel does, and Lean runs it over eight fixture pairs (a plain sum, a cancellation to +0, a tie to even, subnormals, an overflow, a sign change, -0 plus 0 and a one-ulp cancellation) and gets Engine.Stage.Residual's addFrom of them, evaluated at those fixtures and not for every input
+    Given app/src/Engine/Gpu.lex.tex's residualAdd and the guest's byte code of it in app/src/Engine/Code.lex.tex
+    When Lean checks residual_add_code_prints_tree, residual_add_matches_stage and residual_add_fixture_words, and the app recipe replays decision 48's claims for kernel 7 through the compiled guest
+    Then the guest prints renderKernel's text of the tree, and the kernel's words over the fixture pairs are Engine.Stage.Residual's addFrom of them
+    And the printed text names no f32 or f16
