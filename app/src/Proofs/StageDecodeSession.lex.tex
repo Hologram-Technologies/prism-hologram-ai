@@ -1,0 +1,212 @@
+\begin{lexlean}{Proofs.StageDecodeSession}
+\useglossary{lexlean.std.bool@1.2.0}
+\useglossary{lexlean.std.nat@1.2.0}
+\useglossary{prism.arch@1.0.0}
+\importmodule{Engine.Blake3}
+\importmodule{Engine.Session}
+\importmodule{Engine.Stage.Decode}
+\importmodule{Engine.Stage.DecodeSession}
+\importmodule{Engine.Stage.Layer}
+\importmodule{Engine.Stream}
+\importmodule{Kernel.Address}
+\importmodule{Proofs.Session}
+\importmodule{Proofs.Stream}
+\title{Natural numbers}
+\begin{semanticmodule}
+theorem{
+  name: page_kind_feeds,
+  parameters: [fed : Engine.Stream::HashState, other : Engine.Stream::HashState],
+  statement: ((if (6 =? 6) then fed else other) = fed),
+  proof: reflexivity{},
+  axioms: []
+}
+
+theorem{
+  name: page_chunks_compose,
+  parameters: [
+    m : Engine.Stage.Decode::Model,
+    g : Engine.Stage.DecodeSession::Guest,
+    a : Nat,
+    b : Nat,
+    c : Nat,
+    d : Nat,
+    early : (List Nat),
+    later : (List Nat),
+    named : Engine.Blake3::Digest
+  ],
+  statement: ((project (Engine.Stage.DecodeSession::guestStep m (Engine.Stage.DecodeSession::guestStep m g 6 a b c d early named) 6 a b c d later named) hashing) = (project (Engine.Stage.DecodeSession::guestStep m g 6 a b c d (Engine.Stream::join early later) named) hashing)),
+  proof: simplify{
+    definitions: [page_kind_feeds, Engine.Stage.DecodeSession::guestStep, Proofs.Stream::stream_cut]
+  },
+  axioms: [Quot.sound, propext]
+}
+
+theorem{
+  name: page_chunk_keeps_admitting,
+  parameters: [
+    m : Engine.Stage.Decode::Model,
+    g : Engine.Stage.DecodeSession::Guest,
+    a : Nat,
+    b : Nat,
+    c : Nat,
+    d : Nat,
+    data : (List Nat),
+    named : Engine.Blake3::Digest
+  ],
+  statement: (((project (project g run) phase) = 1) -> ((project (project (Engine.Stage.DecodeSession::guestStep m g 6 a b c d data named) run) phase) = 1)),
+  proof: linear_arithmetic{
+    definitions: [
+      Engine.Stage.DecodeSession::failedPhase,
+      Engine.Stage.DecodeSession::guestPhase,
+      Engine.Stage.DecodeSession::guestStep
+    ]
+  },
+  axioms: [Quot.sound, propext]
+}
+
+theorem{
+  name: guest_refuses_unnamed_pages,
+  parameters: [
+    m : Engine.Stage.Decode::Model,
+    g : Engine.Stage.DecodeSession::Guest,
+    a : Nat,
+    b : Nat,
+    c : Nat,
+    d : Nat,
+    data : (List Nat),
+    named : Engine.Blake3::Digest
+  ],
+  statement: (((project (project g run) phase) <= 3) -> (((Engine.Stage.DecodeSession::pageMatch g named) = 0) -> ((project (project (Engine.Stage.DecodeSession::guestStep m g 2 a b c d data named) run) phase) = 5))),
+  proof: linear_arithmetic{
+    definitions: [
+      Engine.Stage.DecodeSession::bypass,
+      Engine.Stage.DecodeSession::failedPhase,
+      Engine.Stage.DecodeSession::guestPhase,
+      Engine.Stage.DecodeSession::guestStep
+    ]
+  },
+  axioms: [Quot.sound, propext]
+}
+
+theorem{
+  name: guest_refuses_other_hashes,
+  parameters: [
+    m : Engine.Stage.Decode::Model,
+    g : Engine.Stage.DecodeSession::Guest,
+    a : Nat,
+    b : Nat,
+    c : Nat,
+    d : Nat,
+    data : (List Nat),
+    named : Engine.Blake3::Digest
+  ],
+  statement: (((project (project g run) phase) <= 3) -> (((Kernel.Address::addressBlake3 a b c) = false) -> ((project (project (Engine.Stage.DecodeSession::guestStep m g 2 a b c d data named) run) phase) = 5))),
+  proof: linear_arithmetic{
+    definitions: [
+      Engine.Session::admits,
+      Engine.Session::sessionPhase,
+      Engine.Stage.Decode::countOf,
+      Engine.Stage.Decode::sessionStep,
+      Engine.Stage.DecodeSession::bypass,
+      Engine.Stage.DecodeSession::failedPhase,
+      Engine.Stage.DecodeSession::guestPhase,
+      Engine.Stage.DecodeSession::guestStep,
+      Kernel.Address::addressBlake3
+    ]
+  },
+  axioms: [Classical.choice, Quot.sound, propext]
+}
+
+theorem{
+  name: guest_ready_only_with_every_page,
+  parameters: [
+    m : Engine.Stage.Decode::Model,
+    g : Engine.Stage.DecodeSession::Guest,
+    a : Nat,
+    b : Nat,
+    c : Nat,
+    d : Nat,
+    data : (List Nat),
+    named : Engine.Blake3::Digest
+  ],
+  statement: (((project (project g run) phase) = 1) -> (((((project (project g run) admitted) + 1) = (project (project g run) pages)) -> (1 = 0)) -> (((project (project (Engine.Stage.DecodeSession::guestStep m g 2 a b c d data named) run) phase) =? 2) = false))),
+  proof: linear_arithmetic{
+    definitions: [
+      Engine.Session::admits,
+      Engine.Session::sessionPhase,
+      Engine.Stage.Decode::countOf,
+      Engine.Stage.Decode::sessionStep,
+      Engine.Stage.DecodeSession::bypass,
+      Engine.Stage.DecodeSession::failedPhase,
+      Engine.Stage.DecodeSession::guestPhase,
+      Engine.Stage.DecodeSession::guestStep,
+      Kernel.Address::addressBlake3
+    ]
+  },
+  axioms: [Classical.choice, Quot.sound, propext]
+}
+
+theorem{
+  name: guest_admits_as_the_session,
+  parameters: [
+    m : Engine.Stage.Decode::Model,
+    g : Engine.Stage.DecodeSession::Guest,
+    a : Nat,
+    b : Nat,
+    c : Nat,
+    d : Nat,
+    data : (List Nat),
+    named : Engine.Blake3::Digest
+  ],
+  statement: (((Engine.Stage.DecodeSession::pageMatch g named) = 1) -> ((project (project (Engine.Stage.DecodeSession::guestStep m g 2 a b c d data named) run) phase) = (Engine.Session::sessionPhase (project (project g run) phase) (project (project g run) admitted) (project (project g run) pages) (project (project (project g run) fed) position) (project (project g run) capacity) 2 a b c d))),
+  proof: linear_arithmetic{
+    definitions: [
+      Engine.Stage.Decode::countOf,
+      Engine.Stage.Decode::sessionStep,
+      Engine.Stage.DecodeSession::bypass,
+      Engine.Stage.DecodeSession::guestPhase,
+      Engine.Stage.DecodeSession::guestStep
+    ]
+  },
+  axioms: [Quot.sound, propext]
+}
+
+definition{
+  name: emptyModel,
+  parameters: [],
+  result: Engine.Stage.Decode::Model,
+  body: (record Engine.Stage.Decode::Model {shape := (record Engine.Stage.Layer::Shape {hidden := 0, heads := 0, kvHeads := 0, headDim := 0, ff := 0, epsilon := 0, root := 0, frequencies := (nil Nat)}), vocab := 0, dense := 0, embedding := (nil Nat), layers := (nil Engine.Stage.Layer::Weights), finalNorm := (nil Nat)})
+}
+
+definition{
+  name: admitting,
+  parameters: [],
+  result: Engine.Stage.DecodeSession::Guest,
+  body: (record Engine.Stage.DecodeSession::Guest {run := (record Engine.Stage.Decode::Run {phase := 1, admitted := 0, pages := 2, capacity := 8, last := 0, fed := (Engine.Stage.Decode::fresh)}), hashing := (Engine.Stream::initialState)})
+}
+
+definition{
+  name: pageThenAdmit,
+  parameters: [named : Engine.Blake3::Digest],
+  result: Engine.Stage.DecodeSession::Guest,
+  body: (Engine.Stage.DecodeSession::guestStep (emptyModel) (Engine.Stage.DecodeSession::guestStep (emptyModel) (Engine.Stage.DecodeSession::guestStep (emptyModel) (admitting) 6 0 0 0 0 (Engine.Stream::pattern 0 30) named) 6 0 0 0 0 (Engine.Stream::pattern 30 34) named) 2 1651269995 25907 58 1 (nil Nat) named),
+  axioms: [Quot.sound, propext]
+}
+
+theorem{
+  name: page_row_0,
+  parameters: [],
+  statement: ((project (project (pageThenAdmit (record Engine.Blake3::Digest {h0 := (1097985358 : UInt32), h1 := (3562818282 : UInt32), h2 := (1801488567 : UInt32), h3 := (3796254674 : UInt32), h4 := (2895949586 : UInt32), h5 := (2111614187 : UInt32), h6 := (3345828895 : UInt32), h7 := (2551927282 : UInt32)})) run) admitted) = 1),
+  proof: reflexivity{},
+  axioms: [Quot.sound, propext]
+}
+
+theorem{
+  name: page_row_1,
+  parameters: [],
+  statement: ((project (project (pageThenAdmit (record Engine.Blake3::Digest {h0 := (1097985359 : UInt32), h1 := (3562818282 : UInt32), h2 := (1801488567 : UInt32), h3 := (3796254674 : UInt32), h4 := (2895949586 : UInt32), h5 := (2111614187 : UInt32), h6 := (3345828895 : UInt32), h7 := (2551927282 : UInt32)})) run) phase) = 5),
+  proof: reflexivity{},
+  axioms: [Quot.sound, propext]
+}
+\end{semanticmodule}
+\end{lexlean}
