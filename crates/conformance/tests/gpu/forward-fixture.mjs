@@ -8,7 +8,8 @@
 // qwen3: GP-19's fixture, fused, with query and key norms. qwen3-q4: the same
 // as a q4 export, binary32 where q4f16 has halves. qwen2: Qwen2.5's
 // decomposed export, with query, key and value biases. llama: Llama's fused
-// export, with Llama 3 rotary scaling.
+// export, with Llama 3 rotary scaling. step: qwen3-q4 at one layer of width 32; step-qwen2:
+// qwen2 at the same size.
 
 import { buildOnnxFixture } from "./fixture.mjs";
 import { onnxFile } from "./onnx-write.mjs";
@@ -27,6 +28,19 @@ if (family === "qwen3") {
   // binary32 scales, embedding and norms.
   model = tinyQwen2(16, "onnx", "f32", "dense", { qkNorm: true });
   ({ bytes: graph, config } = onnxFile(model, "qwen3"));
+  prompt = model.prompt;
+} else if (family === "step") {
+  // KN-97: the smallest Qwen3 shape a q4 product takes, one layer, small
+  // enough for Lean to evaluate a decode step on.
+  const dims = { d: 32, n_heads: 2, n_kv_heads: 1, hd: 16, ff: 32, vocab: 8, n_layers: 1 };
+  model = tinyQwen2(16, "onnx", "f32", "dense", { qkNorm: true, dims });
+  ({ bytes: graph, config } = onnxFile(model, "qwen3"));
+  prompt = model.prompt;
+} else if (family === "step-qwen2") {
+  // KN-97: the same, as Qwen2.5's decomposed export with biases and halves.
+  const dims = { d: 32, n_heads: 2, n_kv_heads: 1, hd: 16, ff: 32, vocab: 8, n_layers: 1 };
+  model = tinyQwen2(16, "onnx", "f16", "dense", { vectors: "f16", dims });
+  ({ bytes: graph, config } = onnxFile(model, "qwen2", "decomposed"));
   prompt = model.prompt;
 } else {
   const llama3 = { factor: 4, low: 1, high: 4, orig: 64 };

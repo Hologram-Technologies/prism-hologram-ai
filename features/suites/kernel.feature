@@ -634,3 +634,31 @@ Feature: kernel
     When lexlean verify checks Proofs.StageQ4Product in the gate
     Then q4_row_is_word holds for every input, and q4_count gives one output a row
     And q4_row_0 to q4_row_2 evaluate the stage on f16 and binary32 scales with stored and default zero points, and kernel_kn_93 replays them through crates/exact's q4_product_with and finds the same words
+
+  @KN-96 @build
+  Scenario: A layer's norm is defined in LexLean, not Rust: Engine.Stage.Norm::normRow puts each binary32 value on units of 2^-16 by KN-90's entry, takes KN-85's RMS norm with unit weights, and multiplies each result by its f16 or binary32 norm weight exactly and rounds once by KN-62's Binary32::round, refusing a row whose root is 0, as cpu-decode's norm does; Lean proves every output is a word and a row gives one word a value, and evaluates rows that the kernel test replays through crates/exact's rms_norm and round_exact
+    Given the stage in app/src/Engine/Stage/Norm.lex.tex and its proofs in app/src/Proofs/StageNorm.lex.tex
+    When lexlean verify checks Proofs.StageNorm in the gate
+    Then norm_word_is_word bounds every output by 4286578688, so each is a binary32 word, and norm_count gives one word a value
+    And norm_row_0 to norm_row_2 evaluate the stage, and kernel_kn_96 replays them through crates/exact's rms_norm and round_exact and finds cpu-decode's words
+
+  @KN-97 @build
+  Scenario: The decode step is defined in LexLean over the stages, not Rust: Engine.Stage.Decode::stepFed embeds a token by KN-91, runs each layer of Engine.Stage.Layer (KN-96's norm, KN-93's q4 products, KN-89's biases, KN-96's query and key norms where Qwen3 has them, KN-88's rotation, KN-62's attention over the layer's growing key and value cache, KN-89's residuals and KN-90's gated feed-forward), and sessionStep carries it on KN-45's counters, a prompt chunk feeding its tokens and a generate request feeding KN-55's greedy token of KN-92's tied head after the final norm; Lean proves a step advances the position by one and a chunk by its length, and on two one-layer fixtures of width 32 with two query heads over one key head, Qwen3's fused export with query and key norms and Qwen2.5's decomposed export with biases and halves, evaluates the logits after a two-token prompt, which kernel_kn_97 replays equal through cpu-decode's step; equality on the real models rests on the per-stage gates and row 15's CPU and GPU gate, not on this evaluation
+    Given the step in app/src/Engine/Stage/Decode.lex.tex and app/src/Engine/Stage/Layer.lex.tex and its proofs in app/src/Proofs/StageDecode.lex.tex
+    When lexlean verify checks Proofs.StageDecode in the gate
+    Then step_advances_one and feed_position hold for every model and state
+    And decode_row_0 and decode_row_1 evaluate the step on qwen3Model and qwen2Model, which kernel_kn_97 rebuilds from forward-fixture.mjs's step and step-qwen2 graphs as cpu-decode reads them, and cpu-decode's step gives the same logits
+
+  @KN-98 @build
+  Scenario: A prompt streams into the decode step in chunks of any size: Lean proves, for every model, every state and every split of the tokens, that Engine.Stage.Decode::feed of one chunk then the next gives the state feed of the two joined gives, every layer's keys and values, the last row and the position the same (feed_cut), by induction and never at a fixture
+    Given Engine.Stage.Decode::feed and feed_cut in app/src/Proofs/StageDecode.lex.tex
+    When lexlean verify checks Proofs.StageDecode in the gate
+    Then feed_cut states feed m (feed m fed early) later equals feed m fed (joined early later) with m, early, fed and later all free
+    And kernel_kn_98 requires that statement, proved by induction on early, not by evaluation
+
+  @KN-99 @build
+  Scenario: A model's pages stream into the decode step in chunks of any size and are admitted inside it: Engine.Stage.DecodeSession::guestStep feeds each page chunk into KN-60's BLAKE3 stream while the session admits, and admits a page only when the streamed digest is the one the request names, its phase then exactly KN-45's sessionPhase; for every model and state, two page chunks hash as the two joined (by KN-60's stream_cut), a chunk keeps an admitting session admitting, a page whose digest differs or whose address is not BLAKE3 fails the session, and the session is ready only with every page of the manifest; and a 64-byte page in chunks of 30 and 34 is admitted under BLAKE3's published digest and refused under it with one bit changed
+    Given the step in app/src/Engine/Stage/DecodeSession.lex.tex and its proofs in app/src/Proofs/StageDecodeSession.lex.tex
+    When lexlean verify checks Proofs.StageDecodeSession in the gate
+    Then page_chunks_compose, page_chunk_keeps_admitting, guest_refuses_unnamed_pages, guest_refuses_other_hashes, guest_ready_only_with_every_page and guest_admits_as_the_session hold for every model and state
+    And page_row_0 admits the 64-byte page under the digest kernel_kn_99 reads from KN-60's official vector, and page_row_1 fails the session under that digest with one bit changed
