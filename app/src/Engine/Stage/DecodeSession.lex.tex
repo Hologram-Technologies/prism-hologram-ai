@@ -1,0 +1,94 @@
+\begin{lexlean}{Engine.Stage.DecodeSession}
+\useglossary{lexlean.std.bool@1.2.0}
+\useglossary{lexlean.std.nat@1.2.0}
+\useglossary{prism.arch@1.0.0}
+\importmodule{Engine.Blake3}
+\importmodule{Engine.Stage.Decode}
+\importmodule{Engine.Stream}
+\title{Natural numbers}
+\begin{semanticmodule}
+structure{
+  name: Guest,
+  type_parameters: [],
+  parameters: [],
+  fields: [
+    {name: run, type: Engine.Stage.Decode::Run},
+    {name: hashing, type: Engine.Stream::HashState}
+  ]
+}
+
+definition{
+  name: sameDigest,
+  parameters: [x : Engine.Blake3::Digest, y : Engine.Blake3::Digest],
+  result: Bool,
+  body: ((((prim equal (project x h0) (project y h0) : Bool) && (prim equal (project x h1) (project y h1) : Bool)) && ((prim equal (project x h2) (project y h2) : Bool) && (prim equal (project x h3) (project y h3) : Bool))) && (((prim equal (project x h4) (project y h4) : Bool) && (prim equal (project x h5) (project y h5) : Bool)) && ((prim equal (project x h6) (project y h6) : Bool) && (prim equal (project x h7) (project y h7) : Bool))))
+}
+
+definition{
+  name: pageNamed,
+  parameters: [g : Guest, named : Engine.Blake3::Digest],
+  result: Bool,
+  body: (sameDigest (Engine.Stream::digestOf (project g hashing)) named),
+  axioms: [Quot.sound, propext]
+}
+
+definition{
+  name: pageMatch,
+  parameters: [g : Guest, named : Engine.Blake3::Digest],
+  result: Nat,
+  body: (if (pageNamed g named) then 1 else 0),
+  axioms: [Quot.sound, propext]
+}
+
+definition{
+  name: failedPhase,
+  parameters: [phase : Nat],
+  result: Nat,
+  body: (if ((phase =? 4) || (phase =? 5)) then phase else 5)
+}
+
+definition{
+  name: bypass,
+  parameters: [g : Guest, kind : Nat, named : Engine.Blake3::Digest],
+  result: Bool,
+  body: ((kind =? 6) || ((kind =? 2) && ((pageMatch g named) =? 0))),
+  axioms: [Quot.sound, propext]
+}
+
+definition{
+  name: guestPhase,
+  parameters: [
+    m : Engine.Stage.Decode::Model,
+    g : Guest,
+    kind : Nat,
+    a : Nat,
+    b : Nat,
+    c : Nat,
+    d : Nat,
+    data : (List Nat),
+    named : Engine.Blake3::Digest
+  ],
+  result: Nat,
+  body: (if (kind =? 6) then (if ((project (project g run) phase) =? 1) then 1 else (failedPhase (project (project g run) phase))) else (if (bypass g kind named) then (failedPhase (project (project g run) phase)) else (project (Engine.Stage.Decode::sessionStep m (project g run) kind a b c d data) phase))),
+  axioms: [Quot.sound, propext]
+}
+
+definition{
+  name: guestStep,
+  parameters: [
+    m : Engine.Stage.Decode::Model,
+    g : Guest,
+    kind : Nat,
+    a : Nat,
+    b : Nat,
+    c : Nat,
+    d : Nat,
+    data : (List Nat),
+    named : Engine.Blake3::Digest
+  ],
+  result: Guest,
+  body: (record Guest {run := (record Engine.Stage.Decode::Run {phase := (guestPhase m g kind a b c d data named), admitted := (if (bypass g kind named) then (project (project g run) admitted) else (project (Engine.Stage.Decode::sessionStep m (project g run) kind a b c d data) admitted)), pages := (if (bypass g kind named) then (project (project g run) pages) else (project (Engine.Stage.Decode::sessionStep m (project g run) kind a b c d data) pages)), capacity := (if (bypass g kind named) then (project (project g run) capacity) else (project (Engine.Stage.Decode::sessionStep m (project g run) kind a b c d data) capacity)), last := (if (bypass g kind named) then (project (project g run) last) else (project (Engine.Stage.Decode::sessionStep m (project g run) kind a b c d data) last)), fed := (if (bypass g kind named) then (project (project g run) fed) else (project (Engine.Stage.Decode::sessionStep m (project g run) kind a b c d data) fed))}), hashing := (if (kind =? 6) then (Engine.Stream::feed (project g hashing) data) else (if (kind =? 2) then (Engine.Stream::initialState) else (project g hashing)))}),
+  axioms: [Quot.sound, propext]
+}
+\end{semanticmodule}
+\end{lexlean}

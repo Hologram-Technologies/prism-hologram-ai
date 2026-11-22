@@ -1,0 +1,228 @@
+\begin{lexlean}{Engine.Stage.Layer}
+\useglossary{lexlean.std.bool@1.2.0}
+\useglossary{lexlean.std.nat@1.2.0}
+\importmodule{Engine.Stage.Attention}
+\importmodule{Engine.Stage.Embedding}
+\importmodule{Engine.Stage.Gated}
+\importmodule{Engine.Stage.Norm}
+\importmodule{Engine.Stage.Q4Product}
+\importmodule{Engine.Stage.Residual}
+\importmodule{Engine.Stage.Rotate}
+\importmodule{Engine.Word}
+\title{Natural numbers}
+\begin{semanticmodule}
+structure{
+  name: Matrix,
+  type_parameters: [],
+  parameters: [],
+  fields: [
+    {name: weights, type: (List Nat)},
+    {name: zeros, type: (List Nat)},
+    {name: packed, type: Nat},
+    {name: format, type: Nat},
+    {name: scales, type: (List Nat)},
+    {name: rows, type: Nat},
+    {name: columns, type: Nat},
+    {name: block, type: Nat}
+  ]
+}
+
+structure{
+  name: Weights,
+  type_parameters: [],
+  parameters: [],
+  fields: [
+    {name: dense, type: Nat},
+    {name: inputNorm, type: (List Nat)},
+    {name: query, type: Matrix},
+    {name: key, type: Matrix},
+    {name: value, type: Matrix},
+    {name: biased, type: Nat},
+    {name: queryBias, type: (List Nat)},
+    {name: keyBias, type: (List Nat)},
+    {name: valueBias, type: (List Nat)},
+    {name: headNormed, type: Nat},
+    {name: queryNorm, type: (List Nat)},
+    {name: keyNorm, type: (List Nat)},
+    {name: output, type: Matrix},
+    {name: postNorm, type: (List Nat)},
+    {name: gate, type: Matrix},
+    {name: up, type: Matrix},
+    {name: down, type: Matrix}
+  ]
+}
+
+structure{
+  name: Shape,
+  type_parameters: [],
+  parameters: [],
+  fields: [
+    {name: hidden, type: Nat},
+    {name: heads, type: Nat},
+    {name: kvHeads, type: Nat},
+    {name: headDim, type: Nat},
+    {name: ff, type: Nat},
+    {name: epsilon, type: Nat},
+    {name: root, type: Nat},
+    {name: frequencies, type: (List Nat)}
+  ]
+}
+
+structure{
+  name: Cache,
+  type_parameters: [],
+  parameters: [],
+  fields: [{name: keys, type: (List Nat)}, {name: values, type: (List Nat)}]
+}
+
+definition{
+  name: times,
+  parameters: [m : Matrix, input : (List Nat)],
+  result: (List Nat),
+  body: (Engine.Stage.Q4Product::product input (project m weights) (project m zeros) (project m packed) (project m format) (project m scales) (project m rows) (project m columns) (project m block))
+}
+
+definition{
+  name: denseRow,
+  parameters: [dense : Nat, table : (List Nat), count : Nat],
+  result: (List Nat),
+  body: (match dense
+    | Nat.zero => (Engine.Stage.Embedding::halfRowFrom table 0 0 count)
+    | Nat.succ other => (Engine.Stage.Embedding::singleRowFrom table 0 0 count))
+}
+
+definition{
+  name: withBias,
+  parameters: [biased : Nat, dense : Nat, xs : (List Nat), bias : (List Nat), count : Nat],
+  result: (List Nat),
+  body: (match biased
+    | Nat.zero => xs
+    | Nat.succ other => (Engine.Stage.Residual::addFrom xs (denseRow dense bias count) 0 count))
+}
+
+definition{
+  name: segmentFrom,
+  parameters: [xs : (List Nat), i : Nat, remaining : Nat],
+  result: (List Nat),
+  body: (match remaining
+    | Nat.zero => (nil Nat)
+    | Nat.succ rest => (cons (Engine.Stage.Residual::wordAt xs i) (segmentFrom xs (i + 1) rest))),
+  recursive_argument: remaining
+}
+
+definition{
+  name: rotated,
+  parameters: [head : (List Nat), frequencies : (List Nat), position : Nat, half : Nat],
+  result: (List Nat),
+  body: (Engine.Word::joined (Engine.Stage.Rotate::firstsFrom head frequencies position half 0 half) (Engine.Stage.Rotate::secondsFrom head frequencies position half 0 half))
+}
+
+definition{
+  name: headNorm,
+  parameters: [
+    headNormed : Nat,
+    dense : Nat,
+    head : (List Nat),
+    weights : (List Nat),
+    headDim : Nat,
+    epsilon : Nat
+  ],
+  result: (List Nat),
+  body: (match headNormed
+    | Nat.zero => head
+    | Nat.succ other => (Engine.Stage.Norm::normRow head dense weights headDim epsilon))
+}
+
+definition{
+  name: headsFrom,
+  parameters: [
+    xs : (List Nat),
+    headNormed : Nat,
+    dense : Nat,
+    weights : (List Nat),
+    s : Shape,
+    position : Nat,
+    h : Nat,
+    remaining : Nat
+  ],
+  result: (List Nat),
+  body: (match remaining
+    | Nat.zero => (nil Nat)
+    | Nat.succ rest => (Engine.Word::joined (rotated (headNorm headNormed dense (segmentFrom xs (prim multiply h (project s headDim) : Nat) (project s headDim)) weights (project s headDim) (project s epsilon)) (project s frequencies) position (prim quotient (project s headDim) 2 0 : Nat)) (headsFrom xs headNormed dense weights s position (h + 1) rest))),
+  recursive_argument: remaining
+}
+
+definition{
+  name: inputOf,
+  parameters: [w : Weights, s : Shape, x : (List Nat)],
+  result: (List Nat),
+  body: (Engine.Stage.Norm::normRow x (project w dense) (project w inputNorm) (project s hidden) (project s epsilon))
+}
+
+definition{
+  name: queryOf,
+  parameters: [w : Weights, s : Shape, h : (List Nat), position : Nat],
+  result: (List Nat),
+  body: (headsFrom (withBias (project w biased) (project w dense) (times (project w query) h) (project w queryBias) (project (project w query) rows)) (project w headNormed) (project w dense) (project w queryNorm) s position 0 (project s heads))
+}
+
+definition{
+  name: keyOf,
+  parameters: [w : Weights, s : Shape, h : (List Nat), position : Nat],
+  result: (List Nat),
+  body: (headsFrom (withBias (project w biased) (project w dense) (times (project w key) h) (project w keyBias) (project (project w key) rows)) (project w headNormed) (project w dense) (project w keyNorm) s position 0 (project s kvHeads))
+}
+
+definition{
+  name: valueOf,
+  parameters: [w : Weights, h : (List Nat)],
+  result: (List Nat),
+  body: (withBias (project w biased) (project w dense) (times (project w value) h) (project w valueBias) (project (project w value) rows))
+}
+
+definition{
+  name: cached,
+  parameters: [w : Weights, s : Shape, cache : Cache, x : (List Nat), position : Nat],
+  result: Cache,
+  body: (record Cache {keys := (Engine.Word::joined (project cache keys) (keyOf w s (inputOf w s x) position)), values := (Engine.Word::joined (project cache values) (valueOf w (inputOf w s x)))})
+}
+
+definition{
+  name: attendedFrom,
+  parameters: [q : (List Nat), cache : Cache, s : Shape, seen : Nat, hq : Nat, remaining : Nat],
+  result: (List Nat),
+  body: (match remaining
+    | Nat.zero => (nil Nat)
+    | Nat.succ rest => (Engine.Word::joined (Engine.Stage.Attention::attend q (project cache keys) (project cache values) hq (prim quotient (project s heads) (project s kvHeads) 0 : Nat) (project s kvHeads) (project s headDim) seen (project s root)) (attendedFrom q cache s seen (hq + 1) rest))),
+  recursive_argument: remaining
+}
+
+definition{
+  name: afterAttention,
+  parameters: [w : Weights, s : Shape, x : (List Nat), q : (List Nat), cache : Cache, seen : Nat],
+  result: (List Nat),
+  body: (Engine.Stage.Residual::addFrom x (times (project w output) (attendedFrom q cache s seen 0 (project s heads))) 0 (project s hidden))
+}
+
+definition{
+  name: feedForward,
+  parameters: [w : Weights, s : Shape, h : (List Nat)],
+  result: (List Nat),
+  body: (times (project w down) (Engine.Stage.Gated::gatedFrom (times (project w gate) h) (times (project w up) h) 0 (project s ff)))
+}
+
+definition{
+  name: afterFeed,
+  parameters: [w : Weights, s : Shape, x : (List Nat)],
+  result: (List Nat),
+  body: (Engine.Stage.Residual::addFrom x (feedForward w s (Engine.Stage.Norm::normRow x (project w dense) (project w postNorm) (project s hidden) (project s epsilon))) 0 (project s hidden))
+}
+
+definition{
+  name: layerRow,
+  parameters: [w : Weights, s : Shape, cache : Cache, x : (List Nat), position : Nat],
+  result: (List Nat),
+  body: (afterFeed w s (afterAttention w s x (queryOf w s (inputOf w s x) position) (cached w s cache x position) (position + 1)))
+}
+\end{semanticmodule}
+\end{lexlean}
