@@ -1157,3 +1157,9 @@ id = "KN-99"
 level = "build"
 suite = "kernel"
 statement = "A model's pages stream into the decode step in chunks of any size and are admitted inside it: Engine.Stage.DecodeSession::guestStep feeds each page chunk into KN-60's BLAKE3 stream while the session admits, and admits a page only when the streamed digest is the one the request names, its phase then exactly KN-45's sessionPhase; for every model and state, two page chunks hash as the two joined (by KN-60's stream_cut), a chunk keeps an admitting session admitting, a page whose digest differs or whose address is not BLAKE3 fails the session, and the session is ready only with every page of the manifest; and a 64-byte page in chunks of 30 and 34 is admitted under BLAKE3's published digest and refused under it with one bit changed"
+
+[[id]]
+id = "KN-100"
+level = "build"
+suite = "kernel"
+statement = "The residual stream's add runs on WebGPU in integers only, as a kernel defined in LexLean: residualAdd adds two binary32 words exactly and rounds the sum once to nearest even, zero as +0, past the largest finite as infinity, as Engine.Stage.Residual's addWord does; decision 48 prints it as kernel 7, Lean checks the guest prints it exactly as renderKernel does, and Lean runs it over eight fixture pairs (a plain sum, a cancellation to +0, a tie to even, subnormals, an overflow, a sign change, -0 plus 0 and a one-ulp cancellation) and gets Engine.Stage.Residual's addFrom of them, evaluated at those fixtures and not for every input"

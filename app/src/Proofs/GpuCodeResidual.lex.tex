@@ -1,0 +1,17 @@
+\begin{lexlean}{Proofs.GpuCodeResidual}
+\useglossary{lexlean.std.bool@1.2.0}
+\useglossary{lexlean.std.nat@1.2.0}
+\useglossary{prism.arch@1.0.0}
+\importmodule{Engine.Code}
+\importmodule{Engine.Gpu}
+\title{Bounded byte buffer}
+\begin{semanticmodule}
+theorem{
+  name: residual_add_code_prints_tree,
+  parameters: [],
+  statement: ((Engine.Code::renderKernelC 3 23 (record Engine.Code::Pieces {p0 := (Engine.Code::residualAddCode0), p1 := (Engine.Code::residualAddCode1), p2 := (Engine.Code::residualAddCode2), p3 := (Engine.Code::residualAddCode3), p4 := (Engine.Code::residualAddCode4), p5 := (Engine.Code::residualAddCode5), p6 := (Engine.Code::residualAddCode6), p7 := (Engine.Code::residualAddCode7), p8 := (Engine.Code::residualAddCode8), p9 := (Engine.Code::residualAddCode9), p10 := (Engine.Code::residualAddCode10), p11 := (Engine.Code::residualAddCode11), p12 := (Engine.Code::residualAddCode12), p13 := (Engine.Code::residualAddCode13), p14 := (Engine.Code::residualAddCode14), p15 := (Engine.Code::residualAddCode15), p16 := (Engine.Code::residualAddCode16), p17 := (Engine.Code::residualAddCode17), p18 := (Engine.Code::residualAddCode18), p19 := (Engine.Code::residualAddCode19), p20 := (Engine.Code::residualAddCode20), p21 := (Engine.Code::residualAddCode21), p22 := (Engine.Code::residualAddCode22), p23 := 0x, p24 := 0x, p25 := 0x, p26 := 0x, p27 := 0x, p28 := 0x, p29 := 0x, p30 := 0x, p31 := 0x}) 0x) = (Engine.Gpu::renderKernel 3 23 (Engine.Gpu::residualAdd))),
+  proof: reflexivity{},
+  axioms: [Quot.sound, propext]
+}
+\end{semanticmodule}
+\end{lexlean}
