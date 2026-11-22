@@ -38,7 +38,7 @@ definition{
   result: Nat,
   body: (match logits
     | List.nil => start
-    | List.cons head tail => (maxKeyFrom (Engine.Stage.Greedy::maxOf start (Engine.Stage.Greedy::key head)) tail)),
+    | List.cons head tail => (maxKeyFrom (Engine.Stage.Greedy::greedyMaxOf start (Engine.Stage.Greedy::key head)) tail)),
   recursive_argument: logits
 }
 

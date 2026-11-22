@@ -19,17 +19,19 @@ theorem{
 theorem{
   name: gated_entry_count,
   parameters: [xs : (List Nat), i : Nat, n : Nat],
-  statement: ((Engine.Stage.Greedy::size (Engine.Stage.Gated::entryFrom xs i n)) = n),
+  statement: ((Engine.Stage.Greedy::greedySize (Engine.Stage.Gated::entryFrom xs i n)) = n),
   proof: induction{
     branches: [
       {
-        proof: simplify{definitions: [Engine.Stage.Gated::entryFrom, Engine.Stage.Greedy::size]},
+        proof: simplify{
+          definitions: [Engine.Stage.Gated::entryFrom, Engine.Stage.Greedy::greedySize]
+        },
         binders: [],
         constructor: zero
       },
       {
         proof: simplify{
-          definitions: [hypothesis, Engine.Stage.Gated::entryFrom, Engine.Stage.Greedy::size]
+          definitions: [hypothesis, Engine.Stage.Gated::entryFrom, Engine.Stage.Greedy::greedySize]
         },
         binders: [rest, hypothesis],
         constructor: succ
@@ -44,17 +46,19 @@ theorem{
 theorem{
   name: gated_count,
   parameters: [gs : (List Nat), us : (List Nat), i : Nat, n : Nat],
-  statement: ((Engine.Stage.Greedy::size (Engine.Stage.Gated::gatedFrom gs us i n)) = n),
+  statement: ((Engine.Stage.Greedy::greedySize (Engine.Stage.Gated::gatedFrom gs us i n)) = n),
   proof: induction{
     branches: [
       {
-        proof: simplify{definitions: [Engine.Stage.Gated::gatedFrom, Engine.Stage.Greedy::size]},
+        proof: simplify{
+          definitions: [Engine.Stage.Gated::gatedFrom, Engine.Stage.Greedy::greedySize]
+        },
         binders: [],
         constructor: zero
       },
       {
         proof: simplify{
-          definitions: [hypothesis, Engine.Stage.Gated::gatedFrom, Engine.Stage.Greedy::size]
+          definitions: [hypothesis, Engine.Stage.Gated::gatedFrom, Engine.Stage.Greedy::greedySize]
         },
         binders: [rest, hypothesis],
         constructor: succ

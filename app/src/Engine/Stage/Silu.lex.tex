@@ -7,24 +7,24 @@
 \title{Natural numbers}
 \begin{semanticmodule}
 definition{
-  name: valueAt,
+  name: siluValueAt,
   parameters: [words : (List Nat), i : Nat],
   result: Nat,
   body: ((prim remainder (Engine.Stage.Greedy::nth words (prim multiply 2 i : Nat)) 4294967296 0 : Nat) + (prim multiply 4294967296 (prim remainder (Engine.Stage.Greedy::nth words ((prim multiply 2 i : Nat) + 1)) 4294967296 0 : Nat) : Nat))
 }
 
 definition{
-  name: negative,
+  name: siluNegative,
   parameters: [v : Nat],
   result: Nat,
   body: (Engine.Stage.Greedy::below 9223372036854775807 v)
 }
 
 definition{
-  name: size,
+  name: siluSize,
   parameters: [v : Nat],
   result: Nat,
-  body: (Engine.Stage.Greedy::pick (negative v) (prim subtract 18446744073709551616 v : Nat) v)
+  body: (Engine.Stage.Greedy::pick (siluNegative v) (prim subtract 18446744073709551616 v : Nat) v)
 }
 
 definition{
@@ -38,38 +38,38 @@ definition{
   name: weight,
   parameters: [a : Nat],
   result: Nat,
-  body: (Engine.Stage.Exp2::exp2Neg (distance a))
+  body: (Engine.Stage.Exp2::exp2Exp2Neg (distance a))
 }
 
 definition{
-  name: magnitude,
+  name: siluMagnitude,
   parameters: [v : Nat],
   result: Nat,
-  body: (Engine.Stage.Softmax::divideEven (prim multiply (size v) (Engine.Stage.Greedy::pick (negative v) (weight (size v)) 1073741824) : Nat) (1073741824 + (weight (size v))))
+  body: (Engine.Stage.Softmax::divideEven (prim multiply (siluSize v) (Engine.Stage.Greedy::pick (siluNegative v) (weight (siluSize v)) 1073741824) : Nat) (1073741824 + (weight (siluSize v))))
 }
 
 definition{
   name: silu,
   parameters: [v : Nat],
   result: Nat,
-  body: (Engine.Stage.Greedy::pick (negative v) (prim remainder (prim subtract 18446744073709551616 (magnitude v) : Nat) 18446744073709551616 0 : Nat) (magnitude v))
+  body: (Engine.Stage.Greedy::pick (siluNegative v) (prim remainder (prim subtract 18446744073709551616 (siluMagnitude v) : Nat) 18446744073709551616 0 : Nat) (siluMagnitude v))
 }
 
 definition{
-  name: runFrom,
+  name: siluRunFrom,
   parameters: [words : (List Nat), i : Nat, remaining : Nat],
   result: (List Nat),
   body: (match remaining
     | Nat.zero => (nil Nat)
-    | Nat.succ rest => (cons (prim remainder (silu (valueAt words i)) 4294967296 0 : Nat) (cons (prim quotient (silu (valueAt words i)) 4294967296 0 : Nat) (runFrom words (i + 1) rest)))),
+    | Nat.succ rest => (cons (prim remainder (silu (siluValueAt words i)) 4294967296 0 : Nat) (cons (prim quotient (silu (siluValueAt words i)) 4294967296 0 : Nat) (siluRunFrom words (i + 1) rest)))),
   recursive_argument: remaining
 }
 
 definition{
-  name: run,
+  name: siluRun,
   parameters: [words : (List Nat), count : Nat],
   result: (List Nat),
-  body: (runFrom words 0 count)
+  body: (siluRunFrom words 0 count)
 }
 \end{semanticmodule}
 \end{lexlean}

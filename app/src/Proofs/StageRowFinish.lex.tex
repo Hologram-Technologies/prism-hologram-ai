@@ -19,19 +19,23 @@ theorem{
 theorem{
   name: row_finish_count,
   parameters: [words : (List Nat), row : Nat, n : Nat],
-  statement: ((Engine.Stage.Greedy::size (Engine.Stage.RowFinish::finishFrom words row n)) = n),
+  statement: ((Engine.Stage.Greedy::greedySize (Engine.Stage.RowFinish::finishFrom words row n)) = n),
   proof: induction{
     branches: [
       {
         proof: simplify{
-          definitions: [Engine.Stage.Greedy::size, Engine.Stage.RowFinish::finishFrom]
+          definitions: [Engine.Stage.Greedy::greedySize, Engine.Stage.RowFinish::finishFrom]
         },
         binders: [],
         constructor: zero
       },
       {
         proof: simplify{
-          definitions: [hypothesis, Engine.Stage.Greedy::size, Engine.Stage.RowFinish::finishFrom]
+          definitions: [
+            hypothesis,
+            Engine.Stage.Greedy::greedySize,
+            Engine.Stage.RowFinish::finishFrom
+          ]
         },
         binders: [rest, hypothesis],
         constructor: succ
@@ -46,7 +50,7 @@ theorem{
 theorem{
   name: row_finish_row_0,
   parameters: [],
-  statement: ((Engine.Stage.RowFinish::run (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 1 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (nil Nat))))))))))))) 1) = (cons 1065353216 (nil Nat))),
+  statement: ((Engine.Stage.RowFinish::rowFinishRun (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 1 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (nil Nat))))))))))))) 1) = (cons 1065353216 (nil Nat))),
   proof: reflexivity{},
   axioms: []
 }
@@ -54,7 +58,7 @@ theorem{
 theorem{
   name: row_finish_row_1,
   parameters: [],
-  statement: ((Engine.Stage.RowFinish::run (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 2147483648 (cons 4294967294 (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (nil Nat))))))))))))) 1) = (cons 3217031168 (nil Nat))),
+  statement: ((Engine.Stage.RowFinish::rowFinishRun (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 2147483648 (cons 4294967294 (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (nil Nat))))))))))))) 1) = (cons 3217031168 (nil Nat))),
   proof: reflexivity{},
   axioms: []
 }
@@ -62,7 +66,7 @@ theorem{
 theorem{
   name: row_finish_row_2,
   parameters: [],
-  statement: ((Engine.Stage.RowFinish::run (cons 1 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (nil Nat))))))))))))) 1) = (cons 0 (nil Nat))),
+  statement: ((Engine.Stage.RowFinish::rowFinishRun (cons 1 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (nil Nat))))))))))))) 1) = (cons 0 (nil Nat))),
   proof: reflexivity{},
   axioms: []
 }
@@ -70,7 +74,7 @@ theorem{
 theorem{
   name: row_finish_row_3,
   parameters: [],
-  statement: ((Engine.Stage.RowFinish::run (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (nil Nat))))))))))))) 1) = (cons 2147483648 (nil Nat))),
+  statement: ((Engine.Stage.RowFinish::rowFinishRun (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (nil Nat))))))))))))) 1) = (cons 2147483648 (nil Nat))),
   proof: reflexivity{},
   axioms: []
 }
@@ -78,7 +82,7 @@ theorem{
 theorem{
   name: row_finish_row_4,
   parameters: [],
-  statement: ((Engine.Stage.RowFinish::run (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 2147483647 (nil Nat))))))))))))) 1) = (cons 2139095040 (nil Nat))),
+  statement: ((Engine.Stage.RowFinish::rowFinishRun (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 4294967295 (cons 2147483647 (nil Nat))))))))))))) 1) = (cons 2139095040 (nil Nat))),
   proof: reflexivity{},
   axioms: []
 }
@@ -86,7 +90,7 @@ theorem{
 theorem{
   name: row_finish_row_5,
   parameters: [],
-  statement: ((Engine.Stage.RowFinish::run (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 256 (cons 1 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (nil Nat))))))))))))) 1) = (cons 1065353216 (nil Nat))),
+  statement: ((Engine.Stage.RowFinish::rowFinishRun (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 256 (cons 1 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (nil Nat))))))))))))) 1) = (cons 1065353216 (nil Nat))),
   proof: reflexivity{},
   axioms: []
 }
@@ -94,7 +98,7 @@ theorem{
 theorem{
   name: row_finish_row_6,
   parameters: [],
-  statement: ((Engine.Stage.RowFinish::run (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 768 (cons 1 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (nil Nat))))))))))))) 1) = (cons 1065353218 (nil Nat))),
+  statement: ((Engine.Stage.RowFinish::rowFinishRun (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 768 (cons 1 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (nil Nat))))))))))))) 1) = (cons 1065353218 (nil Nat))),
   proof: reflexivity{},
   axioms: []
 }
@@ -102,7 +106,7 @@ theorem{
 theorem{
   name: row_finish_row_7,
   parameters: [],
-  statement: ((Engine.Stage.RowFinish::run (cons 0 (cons 2048 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (nil Nat))))))))))))) 1) = (cons 1 (nil Nat))),
+  statement: ((Engine.Stage.RowFinish::rowFinishRun (cons 0 (cons 2048 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (nil Nat))))))))))))) 1) = (cons 1 (nil Nat))),
   proof: reflexivity{},
   axioms: []
 }

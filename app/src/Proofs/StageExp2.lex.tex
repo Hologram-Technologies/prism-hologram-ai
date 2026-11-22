@@ -19,7 +19,7 @@ definition{
   name: certified,
   parameters: [fraction : Nat],
   result: Bool,
-  body: (((powBy (prim subtract (prim multiply 2 (Engine.Stage.Exp2::entry fraction) : Nat) 1 : Nat) 256 9) <? (powBy 2 (prim subtract 7936 fraction : Nat) 13)) && ((powBy 2 (prim subtract 7936 fraction : Nat) 13) <? (powBy ((prim multiply 2 (Engine.Stage.Exp2::entry fraction) : Nat) + 1) 256 9)))
+  body: (((powBy (prim subtract (prim multiply 2 (Engine.Stage.Exp2::exp2Entry fraction) : Nat) 1 : Nat) 256 9) <? (powBy 2 (prim subtract 7936 fraction : Nat) 13)) && ((powBy 2 (prim subtract 7936 fraction : Nat) 13) <? (powBy ((prim multiply 2 (Engine.Stage.Exp2::exp2Entry fraction) : Nat) + 1) 256 9)))
 }
 
 definition{
@@ -36,14 +36,14 @@ definition{
   name: distanceTwice,
   parameters: [value : Nat, shift : Nat, out : Nat],
   result: Nat,
-  body: (prim multiply 2 ((prim subtract value (prim multiply out (Engine.Stage.Exp2::pow2 shift) : Nat) : Nat) + (prim subtract (prim multiply out (Engine.Stage.Exp2::pow2 shift) : Nat) value : Nat)) : Nat)
+  body: (prim multiply 2 ((prim subtract value (prim multiply out (Engine.Stage.Exp2::exp2Pow2 shift) : Nat) : Nat) + (prim subtract (prim multiply out (Engine.Stage.Exp2::exp2Pow2 shift) : Nat) value : Nat)) : Nat)
 }
 
 definition{
   name: rounded,
   parameters: [value : Nat, shift : Nat, out : Nat],
   result: Bool,
-  body: (((distanceTwice value shift out) <=? (Engine.Stage.Exp2::pow2 shift)) && ((not ((distanceTwice value shift out) =? (Engine.Stage.Exp2::pow2 shift))) || ((prim remainder out 2 0 : Nat) =? 0)))
+  body: (((distanceTwice value shift out) <=? (Engine.Stage.Exp2::exp2Pow2 shift)) && ((not ((distanceTwice value shift out) =? (Engine.Stage.Exp2::exp2Pow2 shift))) || ((prim remainder out 2 0 : Nat) =? 0)))
 }
 
 definition{
@@ -52,7 +52,7 @@ definition{
   result: Bool,
   body: (match count
     | Nat.zero => true
-    | Nat.succ rest => ((rounded (Engine.Stage.Exp2::entry rest) shift (Engine.Stage.Exp2::shifted (Engine.Stage.Exp2::entry rest) shift)) && (roundedBelow shift rest))),
+    | Nat.succ rest => ((rounded (Engine.Stage.Exp2::exp2Entry rest) shift (Engine.Stage.Exp2::exp2Shifted (Engine.Stage.Exp2::exp2Entry rest) shift)) && (roundedBelow shift rest))),
   recursive_argument: count
 }
 

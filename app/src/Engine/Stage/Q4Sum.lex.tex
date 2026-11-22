@@ -5,7 +5,7 @@
 \title{Natural numbers}
 \begin{semanticmodule}
 definition{
-  name: times,
+  name: q4SumTimes,
   parameters: [a : Nat, w : Nat],
   result: Nat,
   body: (prim multiply a w : Nat)
@@ -36,14 +36,14 @@ definition{
 }
 
 definition{
-  name: nibble,
+  name: q4SumNibble,
   parameters: [weights : (List Nat), g : Nat],
   result: Nat,
   body: (prim remainder (shiftDown (Engine.Stage.Greedy::nth weights (prim quotient g 8 0 : Nat)) (prim remainder g 8 0 : Nat)) 16 0 : Nat)
 }
 
 definition{
-  name: weightNeg,
+  name: q4SumWeightNeg,
   parameters: [n : Nat],
   result: Nat,
   body: (Engine.Stage.Greedy::below n 8)
@@ -53,7 +53,7 @@ definition{
   name: weightMag,
   parameters: [n : Nat],
   result: Nat,
-  body: (Engine.Stage.Greedy::pick (weightNeg n) (prim subtract 8 n : Nat) (prim subtract n 8 : Nat))
+  body: (Engine.Stage.Greedy::pick (q4SumWeightNeg n) (prim subtract 8 n : Nat) (prim subtract n 8 : Nat))
 }
 
 definition{
@@ -64,38 +64,38 @@ definition{
 }
 
 definition{
-  name: nibbleAt,
+  name: q4SumNibbleAt,
   parameters: [weights : (List Nat), k : Nat, i : Nat],
   result: Nat,
-  body: (nibble weights ((prim multiply 32 k : Nat) + i))
+  body: (q4SumNibble weights ((prim multiply 32 k : Nat) + i))
 }
 
 definition{
-  name: termNeg,
+  name: q4SumTermNeg,
   parameters: [code : Nat, n : Nat],
   result: Nat,
-  body: (prim remainder ((actNeg code) + (weightNeg n)) 2 0 : Nat)
+  body: (prim remainder ((actNeg code) + (q4SumWeightNeg n)) 2 0 : Nat)
 }
 
 definition{
   name: termMag,
   parameters: [code : Nat, n : Nat],
   result: Nat,
-  body: (times (actMag code) (weightMag n))
+  body: (q4SumTimes (actMag code) (weightMag n))
 }
 
 definition{
   name: posPart,
   parameters: [code : Nat, n : Nat],
   result: Nat,
-  body: (Engine.Stage.Greedy::pick (termNeg code n) 0 (termMag code n))
+  body: (Engine.Stage.Greedy::pick (q4SumTermNeg code n) 0 (termMag code n))
 }
 
 definition{
   name: negPart,
   parameters: [code : Nat, n : Nat],
   result: Nat,
-  body: (Engine.Stage.Greedy::pick (termNeg code n) (termMag code n) 0)
+  body: (Engine.Stage.Greedy::pick (q4SumTermNeg code n) (termMag code n) 0)
 }
 
 definition{
@@ -104,7 +104,7 @@ definition{
   result: Nat,
   body: (match count
     | Nat.zero => 0
-    | Nat.succ rest => ((posPart (actAt acts units k rest) (nibbleAt weights k rest)) + (posSum acts weights units k rest))),
+    | Nat.succ rest => ((posPart (actAt acts units k rest) (q4SumNibbleAt weights k rest)) + (posSum acts weights units k rest))),
   recursive_argument: count
 }
 
@@ -114,7 +114,7 @@ definition{
   result: Nat,
   body: (match count
     | Nat.zero => 0
-    | Nat.succ rest => ((negPart (actAt acts units k rest) (nibbleAt weights k rest)) + (negSum acts weights units k rest))),
+    | Nat.succ rest => ((negPart (actAt acts units k rest) (q4SumNibbleAt weights k rest)) + (negSum acts weights units k rest))),
   recursive_argument: count
 }
 
@@ -133,20 +133,20 @@ definition{
 }
 
 definition{
-  name: runFrom,
+  name: q4SumRunFrom,
   parameters: [acts : (List Nat), weights : (List Nat), units : Nat, k : Nat, remaining : Nat],
   result: (List Nat),
   body: (match remaining
     | Nat.zero => (nil Nat)
-    | Nat.succ rest => (cons (groupSum acts weights units k) (runFrom acts weights units (k + 1) rest))),
+    | Nat.succ rest => (cons (groupSum acts weights units k) (q4SumRunFrom acts weights units (k + 1) rest))),
   recursive_argument: remaining
 }
 
 definition{
-  name: run,
+  name: q4SumRun,
   parameters: [acts : (List Nat), weights : (List Nat), units : Nat, count : Nat],
   result: (List Nat),
-  body: (runFrom acts weights units 0 count)
+  body: (q4SumRunFrom acts weights units 0 count)
 }
 \end{semanticmodule}
 \end{lexlean}

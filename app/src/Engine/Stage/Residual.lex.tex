@@ -6,24 +6,24 @@
 \title{Natural numbers}
 \begin{semanticmodule}
 definition{
-  name: size,
+  name: residualSize,
   parameters: [a : Nat],
   result: Nat,
-  body: (prim multiply (Engine.Stage.Attention::mantissaOf a) (Engine.Stage.Attention::powTwo (prim subtract (Engine.Stage.Attention::scaleOf a) 1 : Nat)) : Nat)
+  body: (prim multiply (Engine.Stage.Attention::mantissaOf a) (Engine.Stage.Attention::attentionPowTwo (prim subtract (Engine.Stage.Attention::scaleOf a) 1 : Nat)) : Nat)
 }
 
 definition{
   name: positivePart,
   parameters: [a : Nat],
   result: Nat,
-  body: (Engine.Stage.Greedy::pick (Engine.Stage.Attention::negOf a) 0 (size a))
+  body: (Engine.Stage.Greedy::pick (Engine.Stage.Attention::negOf a) 0 (residualSize a))
 }
 
 definition{
   name: negativePart,
   parameters: [a : Nat],
   result: Nat,
-  body: (Engine.Stage.Greedy::pick (Engine.Stage.Attention::negOf a) (size a) 0)
+  body: (Engine.Stage.Greedy::pick (Engine.Stage.Attention::negOf a) (residualSize a) 0)
 }
 
 definition{
@@ -34,7 +34,7 @@ definition{
 }
 
 definition{
-  name: wordAt,
+  name: residualWordAt,
   parameters: [words : (List Nat), i : Nat],
   result: Nat,
   body: (prim remainder (Engine.Stage.Greedy::nth words i) 4294967296 0 : Nat)
@@ -46,7 +46,7 @@ definition{
   result: (List Nat),
   body: (match remaining
     | Nat.zero => (nil Nat)
-    | Nat.succ rest => (cons (addWord (wordAt xs i) (wordAt ys i)) (addFrom xs ys (i + 1) rest))),
+    | Nat.succ rest => (cons (addWord (residualWordAt xs i) (residualWordAt ys i)) (addFrom xs ys (i + 1) rest))),
   recursive_argument: remaining
 }
 \end{semanticmodule}
