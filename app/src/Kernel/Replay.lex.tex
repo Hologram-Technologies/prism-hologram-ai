@@ -3,9 +3,7 @@
 \useglossary{lexlean.std.nat@1.2.0}
 \useglossary{prism.arch@1.0.0}
 \importmodule{Engine.Blake3}
-\importmodule{Engine.Stage.Attention}
-\importmodule{Engine.Stage.Decode}
-\importmodule{Engine.Stage.DecodeSession}
+\importmodule{Engine.SessionGuest}
 \importmodule{Engine.Stream}
 \importmodule{Foundation.Bytes}
 \importmodule{Kernel.Wire}
@@ -76,105 +74,66 @@ definition{
 }
 
 definition{
-  name: dataFrom,
-  parameters: [value : Bytes, count : Nat, k : Nat, remaining : Nat],
-  result: (List Nat),
-  body: (match remaining
-    | Nat.zero => (nil Nat)
-    | Nat.succ rest => (cons (dataAt value count k) (dataFrom value count (k + 1) rest))),
-  axioms: [Quot.sound, propext],
-  recursive_argument: remaining
-}
-
-structure{
-  name: Request,
-  type_parameters: [],
-  parameters: [],
-  fields: [
-    {name: kind, type: Nat},
-    {name: a, type: Nat},
-    {name: b, type: Nat},
-    {name: c, type: Nat},
-    {name: d, type: Nat},
-    {name: data, type: (List Nat)},
-    {name: named, type: Engine.Blake3::Digest}
-  ]
+  name: replayMinOf,
+  parameters: [kept : Nat, next : Nat],
+  result: Nat,
+  body: (if (kept <=? next) then kept else next)
 }
 
 definition{
-  name: requestAt,
+  name: replayNamed,
   parameters: [value : Bytes, count : Nat, i : Nat],
-  result: Request,
-  body: (record Request {kind := (kindAt value i), a := (aAt value count i), b := (bAt value count i), c := (cAt value count i), d := (dAt value count i), data := (dataFrom value count (prim multiply 16 i : Nat) (Engine.Stage.Attention::attentionMinOf (lengthAt value count i) 16)), named := (record Engine.Blake3::Digest {h0 := (Engine.Blake3::word32 (namedAt value count ((prim multiply 8 i : Nat) + 0))), h1 := (Engine.Blake3::word32 (namedAt value count ((prim multiply 8 i : Nat) + 1))), h2 := (Engine.Blake3::word32 (namedAt value count ((prim multiply 8 i : Nat) + 2))), h3 := (Engine.Blake3::word32 (namedAt value count ((prim multiply 8 i : Nat) + 3))), h4 := (Engine.Blake3::word32 (namedAt value count ((prim multiply 8 i : Nat) + 4))), h5 := (Engine.Blake3::word32 (namedAt value count ((prim multiply 8 i : Nat) + 5))), h6 := (Engine.Blake3::word32 (namedAt value count ((prim multiply 8 i : Nat) + 6))), h7 := (Engine.Blake3::word32 (namedAt value count ((prim multiply 8 i : Nat) + 7)))})}),
+  result: Engine.Blake3::Digest,
+  body: (record Engine.Blake3::Digest {h0 := (Engine.Blake3::word32 (namedAt value count ((prim multiply 8 i : Nat) + 0))), h1 := (Engine.Blake3::word32 (namedAt value count ((prim multiply 8 i : Nat) + 1))), h2 := (Engine.Blake3::word32 (namedAt value count ((prim multiply 8 i : Nat) + 2))), h3 := (Engine.Blake3::word32 (namedAt value count ((prim multiply 8 i : Nat) + 3))), h4 := (Engine.Blake3::word32 (namedAt value count ((prim multiply 8 i : Nat) + 4))), h5 := (Engine.Blake3::word32 (namedAt value count ((prim multiply 8 i : Nat) + 5))), h6 := (Engine.Blake3::word32 (namedAt value count ((prim multiply 8 i : Nat) + 6))), h7 := (Engine.Blake3::word32 (namedAt value count ((prim multiply 8 i : Nat) + 7)))}),
   axioms: [Quot.sound, propext]
 }
 
 definition{
-  name: requestsFrom,
-  parameters: [value : Bytes, count : Nat, i : Nat, remaining : Nat],
-  result: (List Request),
-  body: (match remaining
-    | Nat.zero => (nil Request)
-    | Nat.succ rest => (cons (requestAt value count i) (requestsFrom value count (i + 1) rest))),
-  axioms: [Quot.sound, propext],
-  recursive_argument: remaining
+  name: replayOne,
+  parameters: [r : Engine.SessionGuest::SessionRun, value : Bytes, count : Nat, i : Nat],
+  result: Engine.SessionGuest::SessionRun,
+  body: (Engine.SessionGuest::sessionGuestStep r (kindAt value i) (aAt value count i) (bAt value count i) (cAt value count i) (dAt value count i) value ((2 + (prim multiply 18 count : Nat)) + (prim multiply 16 i : Nat)) (replayMinOf (lengthAt value count i) 16) (replayNamed value count i)),
+  axioms: [Quot.sound, propext]
 }
 
 definition{
-  name: followedBy,
-  parameters: [early : (List Request), later : (List Request)],
-  result: (List Request),
-  body: (match early
-    | List.nil => later
-    | List.cons head rest => (cons head (followedBy rest later))),
-  recursive_argument: early
-}
-
-definition{
-  name: replay,
-  parameters: [g : Engine.Stage.DecodeSession::Guest, history : (List Request)],
-  result: Engine.Stage.DecodeSession::Guest,
-  body: (match history
-    | List.nil => g
-    | List.cons head rest => (replay (Engine.Stage.DecodeSession::guestStep (Engine.Stage.DecodeSession::emptyModel) g (project head kind) (project head a) (project head b) (project head c) (project head d) (project head data) (project head named)) rest)),
+  name: replayFrom,
+  parameters: [steps : Nat, r : Engine.SessionGuest::SessionRun, value : Bytes, count : Nat, i : Nat],
+  result: Engine.SessionGuest::SessionRun,
+  body: (match steps
+    | Nat.zero => r
+    | Nat.succ rest => (replayFrom rest (replayOne r value count i) value count (i + 1))),
   axioms: [Quot.sound, propext],
-  recursive_argument: history
+  recursive_argument: steps
 }
 
 definition{
   name: opening,
   parameters: [],
-  result: Engine.Stage.DecodeSession::Guest,
-  body: (record Engine.Stage.DecodeSession::Guest {run := (record Engine.Stage.Decode::Run {phase := 0, admitted := 0, pages := 0, capacity := 0, last := 0, fed := (Engine.Stage.Decode::fresh)}), hashing := (Engine.Stream::initialState)})
-}
-
-definition{
-  name: guestState,
-  parameters: [g : Engine.Stage.DecodeSession::Guest],
-  result: (List Nat),
-  body: (cons (project (project g run) phase) (cons (project (project g run) admitted) (cons (project (project g run) pages) (cons (project (project (project g run) fed) position) (cons (project (project g run) last) (nil Nat))))))
+  result: Engine.SessionGuest::SessionRun,
+  body: (record Engine.SessionGuest::SessionRun {phase := 0, admitted := 0, pages := 0, position := 0, capacity := 0, hashing := (Engine.Stream::initialState)})
 }
 
 definition{
   name: replayState,
   parameters: [value : Bytes],
-  result: (List Nat),
-  body: (guestState (replay (opening) (requestsFrom value (Kernel.Wire::fieldAt value 1 1) 0 (Kernel.Wire::fieldAt value 1 1)))),
+  result: Engine.SessionGuest::SessionRun,
+  body: (replayFrom (Kernel.Wire::fieldAt value 1 1) (opening) value (Kernel.Wire::fieldAt value 1 1) 0),
   axioms: [Quot.sound, propext]
 }
 
 definition{
   name: replayOut,
-  parameters: [g : Engine.Stage.DecodeSession::Guest],
+  parameters: [r : Engine.SessionGuest::SessionRun],
   result: Bytes,
-  body: (prim append (Kernel.Wire::decimal (project (project g run) phase)) (prim append 0x20 (prim append (Kernel.Wire::decimal (project (project g run) admitted)) (prim append 0x20 (prim append (Kernel.Wire::decimal (project (project g run) pages)) (prim append 0x20 (prim append (Kernel.Wire::decimal (project (project (project g run) fed) position)) (prim append 0x20 (Kernel.Wire::decimal (project (project g run) last)) : Bytes) : Bytes) : Bytes) : Bytes) : Bytes) : Bytes) : Bytes) : Bytes)
+  body: (prim append (Kernel.Wire::decimal (project r phase)) (prim append 0x20 (prim append (Kernel.Wire::decimal (project r admitted)) (prim append 0x20 (prim append (Kernel.Wire::decimal (project r pages)) (prim append 0x20 (Kernel.Wire::decimal (project r position)) : Bytes) : Bytes) : Bytes) : Bytes) : Bytes) : Bytes)
 }
 
 definition{
   name: replayAnswer,
   parameters: [value : Bytes],
   result: Bytes,
-  body: (if (((Foundation.Bytes::byteLength value) =? (2 + (prim multiply 66 (Kernel.Wire::fieldAt value 1 1) : Nat))) && (1 <=? (Kernel.Wire::fieldAt value 1 1))) then (replayOut (replay (opening) (requestsFrom value (Kernel.Wire::fieldAt value 1 1) 0 (Kernel.Wire::fieldAt value 1 1)))) else (prim utf8_encode "invalid request" : Bytes)),
+  body: (if (((Foundation.Bytes::byteLength value) =? (2 + (prim multiply 66 (Kernel.Wire::fieldAt value 1 1) : Nat))) && (1 <=? (Kernel.Wire::fieldAt value 1 1))) then (replayOut (replayState value)) else (prim utf8_encode "invalid request" : Bytes)),
   axioms: [Quot.sound, propext]
 }
 \end{semanticmodule}
