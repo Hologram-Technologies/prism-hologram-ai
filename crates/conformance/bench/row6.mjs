@@ -58,6 +58,7 @@ const load = async (context, dtype, label) => {
   const page = await context.newPage();
   page.on("console", (m) => { if (!m.text().includes("powerPreference")) console.error(`[${label}] ${m.text()}`); });
   await page.goto(pageUrl, { waitUntil: "load" });
+  if (!(await page.evaluate(() => globalThis.crossOriginIsolated))) throw new Error(`row6: ${pageUrl} is not cross-origin isolated on the return visit`);
   const r = await page.evaluate(async ({ model, device, dtype }) => {
     const { pipeline } = await import(new URL("engine/pipeline.mjs", location.href).href);
     const { checklist } = await import(new URL("engine/loader.mjs", location.href).href);

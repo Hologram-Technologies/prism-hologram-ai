@@ -79,7 +79,13 @@ try {
     await session.send("Network.clearBrowserCache");
   }
   await session.send("Page.setBypassCSP", { enabled: true });
+  // The first visit installs the service worker; the return visit is the one
+  // it makes cross-origin isolated, which the integer WebGPU engine and shared
+  // helpers need. Not isolated then is a harness failure, not a measurement.
   await page.goto(pageUrl, { waitUntil: "load" });
+  await page.evaluate(() => navigator.serviceWorker?.ready.then(() => true));
+  if (!(await page.evaluate(() => globalThis.crossOriginIsolated))) await page.reload({ waitUntil: "load" });
+  if (!(await page.evaluate(() => globalThis.crossOriginIsolated))) throw new Error(`speed: ${pageUrl} is not cross-origin isolated after the service worker's return visit`);
   const environment = await page.evaluate(async () => {
     const adapter = navigator.gpu ? await navigator.gpu.requestAdapter({ powerPreference: "high-performance" }).catch(() => null) : null;
     return {
@@ -113,7 +119,7 @@ try {
     // A prefix sample needs an engine that has held no head, and a second
     // engine in one page can run out of the module's memory: a fresh page each.
     if (i > 0 && protocolFile !== "speed-run.mjs") await page.reload({ waitUntil: "load" });
-    const result = await page.evaluate(async ({ protocol, lib, model, device, dtype, legs, transformers }) => {
+    const leg = () => page.evaluate(async ({ protocol, lib, model, device, dtype, legs, transformers }) => {
       const url = URL.createObjectURL(new Blob([protocol], { type: "text/javascript" }));
       const { measure } = await import(url);
       const library = () => import(lib === "hologram" ? new URL("engine/transformers.mjs", location.href).href : transformers);
@@ -124,6 +130,15 @@ try {
         return { device, error: String(e?.message ?? e) };
       }
     }, { protocol, lib, model, device, dtype, legs, transformers: TRANSFORMERS });
+    let result = await leg();
+    // A dropped connection (net::ERR_CONNECTION_RESET is "network error" to
+    // fetch) is the link, not the engine: one retry in a reloaded page, which
+    // downloads again since a failed load forgets what it read, and recorded.
+    if (result.error === "network error") {
+      console.error(`[speed] ${device}: network error, one retry`);
+      await page.reload({ waitUntil: "load" });
+      result = { ...(await leg()), retriedAfter: "network error" };
+    }
     result.load = i === 0 ? "cold" : "from this browser";
     runs.push(result);
     if (result.error) code = 1;
