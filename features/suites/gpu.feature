@@ -268,3 +268,11 @@ Feature: gpu
     Given a stand-in module whose answer lies at 0xFFFFFFFC and which asks for a product at 0x80000020 and 0xFFFFFFF0
     When crates/conformance/tests/gpu/addresses.mjs reads them through moduleOf
     Then the answer read is past the memory's end, not its first bytes, and the product's addresses are 2147483680 and 4294967280
+
+  @GP-33 @build
+  Scenario: On a cross-origin-isolated page the integer engine gives the same integers on WebGPU as on the CPU over 256 tokens of each of three prompts: for GP-19's export with no stop id named, so each turn runs to its budget, every one of the 768 tokens on WebGPU, with every product there, is the CPU's, each turn's output label (the BLAKE3 of its tokens' bytes) is the CPU's, and the last layer's residual at the last position, probed by decision 32 as an exact replay, has the CPU's BLAKE3
+    Given GP-19's Qwen3-shaped ONNX export with config.json and generation_config.json naming no stop id, and the engine page's service worker
+    When `just page-journey` reloads the page under its worker and runs "hi", "What is two plus two?" and "Name three colours." to 256 tokens each on WebGPU and then on the CPU
+    Then each of the six turns gives 256 tokens, and WebGPU held every product
+    And each prompt's tokens, output label and probed last-layer residual on WebGPU are the CPU's
+    And the three prompts give three different token sequences

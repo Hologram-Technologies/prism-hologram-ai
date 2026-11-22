@@ -1961,3 +1961,28 @@ fn gpu_gp_71() {
         &["fail(`early webgpu: WebGPU held no product when the load ended, so the layers ran on the module`);"],
     );
 }
+
+/// `GP-33`: On a cross-origin-isolated page the integer engine gives the same integers on WebGPU as on the CPU over 256 tokens of each of three prompts: for GP-19's export with no stop id named, so each turn runs to its budget, every one of the 768 tokens on WebGPU, with every product there, is the CPU's, each turn's output label (the BLAKE3 of its tokens' bytes) is the CPU's, and the last layer's residual at the last position, probed by decision 32 as an exact replay, has the CPU's BLAKE3
+#[test]
+fn gpu_gp_33() {
+    // The journey runs the integer engine to 256 tokens of three prompts on
+    // WebGPU and on the CPU; this reads that it does, and compares what it says.
+    let journey = std::fs::read_to_string(root().join("crates/conformance/tests/gpu/journey.mjs"))
+        .expect("the page journey");
+    for one in [
+        "const GP33_PROMPTS = [\"hi\", \"What is two plus two?\", \"Name three colours.\"];",
+        "delete config.eos_token_id;",
+        "[\"generation_config.json\", Buffer.from(\"{}\")]",
+        "endless: { files: endless(onnx.files) },",
+        "const generate = await pipeline(\"text-generation\", repo, { index: \"/onnx/endless/index\", checks: checklist(), device });",
+        "const out = await generate(text, { max_new_tokens: 256 });",
+        "if (t.tokens.length !== 256) fail(`cpu = gpu ${device}: prompt ${i} gave ${t.tokens.length} tokens, not 256`);",
+        "fail(`cpu = gpu webgpu: WebGPU held ${one.gpu?.products} products and the module ${one.gpu?.cpu}, expected all ${7 * layers + 1}`)",
+        "fail(`cpu = gpu: prompt ${i}'s tokens differ from step ${d}: WebGPU ${t.tokens[d]}, the CPU ${c[i]?.tokens[d]}`)",
+        "fail(`cpu = gpu: prompt ${i}'s output label on WebGPU ${t.output} is not the CPU's ${c[i]?.output}`)",
+        "fail(`cpu = gpu: prompt ${i}'s last residual on WebGPU ${t.probe.label} is not the CPU's ${c[i]?.probe.label}`)",
+        "fail(\"cpu = gpu: two prompts gave the same tokens, so the prompts were not what ran\")",
+    ] {
+        assert!(journey.contains(one), "journey.mjs no longer has `{one}`");
+    }
+}
