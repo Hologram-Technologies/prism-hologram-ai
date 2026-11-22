@@ -114,10 +114,18 @@ definition{
 }
 
 definition{
+  name: copied,
+  parameters: [values : (List Nat)],
+  result: (List Nat),
+  body: (match values | List.nil => (nil Nat) | List.cons head rest => (cons head (copied rest))),
+  recursive_argument: values
+}
+
+definition{
   name: tailOf,
   parameters: [limbs : (List Nat)],
   result: (List Nat),
-  body: (match limbs | List.nil => (nil Nat) | List.cons low high => high)
+  body: (match limbs | List.nil => (nil Nat) | List.cons low high => (copied high))
 }
 
 definition{

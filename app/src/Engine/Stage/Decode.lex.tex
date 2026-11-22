@@ -59,10 +59,22 @@ definition{
 }
 
 definition{
+  name: copiedCaches,
+  parameters: [caches : (List Engine.Stage.Layer::Cache)],
+  result: (List Engine.Stage.Layer::Cache),
+  body: (match caches
+    | List.nil => (nil Engine.Stage.Layer::Cache)
+    | List.cons c rest => (cons c (copiedCaches rest))),
+  recursive_argument: caches
+}
+
+definition{
   name: laterCaches,
   parameters: [caches : (List Engine.Stage.Layer::Cache)],
   result: (List Engine.Stage.Layer::Cache),
-  body: (match caches | List.nil => (nil Engine.Stage.Layer::Cache) | List.cons c rest => rest)
+  body: (match caches
+    | List.nil => (nil Engine.Stage.Layer::Cache)
+    | List.cons c rest => (copiedCaches rest))
 }
 
 definition{

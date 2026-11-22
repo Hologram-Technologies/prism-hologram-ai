@@ -611,6 +611,25 @@ theorem{
 }
 
 theorem{
+  name: copied_is_the_list,
+  parameters: [values : (List Nat)],
+  statement: ((Engine.Word::copied values) = values),
+  proof: induction{
+    branches: [
+      {proof: simplify{definitions: [Engine.Word::copied]}, binders: [], constructor: nil},
+      {
+        proof: simplify{definitions: [hypothesis, Engine.Word::copied]},
+        binders: [head, rest, hypothesis],
+        constructor: cons
+      }
+    ],
+    generalizing: [],
+    scrutinee: values
+  },
+  axioms: [propext]
+}
+
+theorem{
   name: right_joins,
   parameters: [right : (List Nat)],
   statement: (((Engine.Word::headOr right) + (prim multiply 4294967296 (Engine.Word::limbsValue (Engine.Word::tailOf right)) : Nat)) = (Engine.Word::limbsValue right)),
@@ -624,8 +643,13 @@ theorem{
         constructor: nil
       },
       {
-        proof: linear_arithmetic{
-          definitions: [Engine.Word::headOr, Engine.Word::limbsValue, Engine.Word::tailOf]
+        proof: simplify{
+          definitions: [
+            copied_is_the_list,
+            Engine.Word::headOr,
+            Engine.Word::limbsValue,
+            Engine.Word::tailOf
+          ]
         },
         binders: [low, high],
         constructor: cons
