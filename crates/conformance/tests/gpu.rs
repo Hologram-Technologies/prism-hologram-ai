@@ -1681,7 +1681,8 @@ fn gpu_gp_56() {
         "site/app/engine/integer-gpu.mjs",
         &[
             "request[0] = 48;",
-            "return { quantise: await printed(3, 0, 0), sums, accumulate: await printed(4, 0, 0), finish: await printed(5, 0, 0), dense: await printed(6, 0, 0) };",
+            "return { quantise: await printed(3, 0, 0), sums: await printed(8, 0, 0), accumulate: await printed(4, 0, 0), finish: await printed(5, 0, 0), dense: await printed(6, 0, 0) };",
+            "await step(kernels.sums, s.rows * units, [shared.codes, codes, empty(1), sums, buffer(new Uint32Array([units, s.columns]))]),",
             "export const onGpu = (s) => (s.kind === 1 && s.block === 32 && s.scaleKind === 2 && s.packed === 0 && s.start === 0 && PRINTED.includes(s.columns))",
             "|| (s.kind === 2 && s.start === 0 && s.columns % 32 === 0 && s.columns <= DENSE_WIDTH);",
             "export const DENSE_WIDTH = 2048;",

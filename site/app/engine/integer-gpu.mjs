@@ -49,9 +49,7 @@ export async function printedKernels(dispatch) {
       out += answer;
     }
   };
-  const sums = {};
-  for (const width of PRINTED) sums[width] = await printed(1, width / 32, width);
-  return { quantise: await printed(3, 0, 0), sums, accumulate: await printed(4, 0, 0), finish: await printed(5, 0, 0), dense: await printed(6, 0, 0) };
+  return { quantise: await printed(3, 0, 0), sums: await printed(8, 0, 0), accumulate: await printed(4, 0, 0), finish: await printed(5, 0, 0), dense: await printed(6, 0, 0) };
 }
 
 // The slices decode_slices wrote, by product number: for each, its number,
@@ -181,7 +179,7 @@ async function open({ compiled, slices, shared, rowsAt, kernels, port }) {
       const codes = buffer(words(s.codes)), scales = buffer(words(s.scales)), sums = empty(s.rows * units);
       steps = [
         shared.quantise,
-        await step(kernels.sums[s.columns], s.rows * units, [shared.codes, codes, empty(1), sums]),
+        await step(kernels.sums, s.rows * units, [shared.codes, codes, empty(1), sums, buffer(new Uint32Array([units, s.columns]))]),
         await step(kernels.accumulate, s.rows, [sums, scales, shared.powers, registers, rows, buffer(new Uint32Array([units]))]),
         finish,
       ];
