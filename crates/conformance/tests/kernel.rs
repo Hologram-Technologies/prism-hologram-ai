@@ -4678,7 +4678,7 @@ fn kernel_kn_55() {
     assert_pinned(
         &proofs,
         "greedy_key_is_max",
-        "((Engine.Stage.Greedy::keyAt logits (Engine.Stage.Greedy::bestIn logits last)) = (Engine.Stage.Greedy::maxKey logits last))",
+        "((Engine.Stage.Greedy::greedyKeyAt logits (Engine.Stage.Greedy::bestIn logits last)) = (Engine.Stage.Greedy::maxKey logits last))",
         "Quot.sound, propext",
     );
     assert_pinned(
@@ -4690,7 +4690,7 @@ fn kernel_kn_55() {
     assert_pinned(
         &proofs,
         "none_above_greedy",
-        "((Engine.Stage.Greedy::exceed logits last (Engine.Stage.Greedy::keyAt logits (Engine.Stage.Greedy::bestIn logits last))) = 0)",
+        "((Engine.Stage.Greedy::exceed logits last (Engine.Stage.Greedy::greedyKeyAt logits (Engine.Stage.Greedy::bestIn logits last))) = 0)",
         "Classical.choice, Quot.sound, propext",
     );
     assert_pinned(
@@ -4709,7 +4709,7 @@ fn kernel_kn_55() {
     // A strict comparison keeps the earlier index on a tie.
     let found = declaration(&stage, "bestIn");
     assert!(
-        found.contains("(pick (below (keyAt logits (bestIn logits rest)) (keyAt logits (rest + 1))) (rest + 1) (bestIn logits rest))"),
+        found.contains("(pick (below (greedyKeyAt logits (bestIn logits rest)) (greedyKeyAt logits (rest + 1))) (rest + 1) (bestIn logits rest))"),
         "bestIn changed:\n{found}"
     );
     // exceed sums each key's excess over the bound, so it is zero exactly when
@@ -4717,13 +4717,13 @@ fn kernel_kn_55() {
     let found = declaration(&stage, "exceed");
     assert!(
         found.contains(
-            "((prim subtract (keyAt logits (rest + 1)) bound : Nat) + (exceed logits rest bound))"
+            "((prim subtract (greedyKeyAt logits (rest + 1)) bound : Nat) + (exceed logits rest bound))"
         ),
         "exceed changed:\n{found}"
     );
     let found = declaration(&stage, "greedy");
     assert!(
-        found.contains("body: (bestIn logits (prim subtract (size logits) 1 : Nat))"),
+        found.contains("body: (bestIn logits (prim subtract (greedySize logits) 1 : Nat))"),
         "greedy changed:\n{found}"
     );
 }
@@ -5025,11 +5025,11 @@ fn kernel_kn_56() {
     for (name, body) in [
         (
             "certified",
-            "body: (((powBy (prim subtract (prim multiply 2 (Engine.Stage.Exp2::entry fraction) : Nat) 1 : Nat) 256 9) <? (powBy 2 (prim subtract 7936 fraction : Nat) 13)) && ((powBy 2 (prim subtract 7936 fraction : Nat) 13) <? (powBy ((prim multiply 2 (Engine.Stage.Exp2::entry fraction) : Nat) + 1) 256 9)))",
+            "body: (((powBy (prim subtract (prim multiply 2 (Engine.Stage.Exp2::exp2Entry fraction) : Nat) 1 : Nat) 256 9) <? (powBy 2 (prim subtract 7936 fraction : Nat) 13)) && ((powBy 2 (prim subtract 7936 fraction : Nat) 13) <? (powBy ((prim multiply 2 (Engine.Stage.Exp2::exp2Entry fraction) : Nat) + 1) 256 9)))",
         ),
         (
             "rounded",
-            "body: (((distanceTwice value shift out) <=? (Engine.Stage.Exp2::pow2 shift)) && ((not ((distanceTwice value shift out) =? (Engine.Stage.Exp2::pow2 shift))) || ((prim remainder out 2 0 : Nat) =? 0)))",
+            "body: (((distanceTwice value shift out) <=? (Engine.Stage.Exp2::exp2Pow2 shift)) && ((not ((distanceTwice value shift out) =? (Engine.Stage.Exp2::exp2Pow2 shift))) || ((prim remainder out 2 0 : Nat) =? 0)))",
         ),
     ] {
         let found = declaration(&low, name);
@@ -5038,11 +5038,11 @@ fn kernel_kn_56() {
     // The stage reads entry d mod 256 and shifts it by d / 256.
     for (name, body) in [
         (
-            "exp2Neg",
-            "body: (shifted (entry (prim remainder distance 256 0 : Nat)) (prim quotient distance 256 0 : Nat))",
+            "exp2Exp2Neg",
+            "body: (exp2Shifted (exp2Entry (prim remainder distance 256 0 : Nat)) (prim quotient distance 256 0 : Nat))",
         ),
         (
-            "roundUp",
+            "exp2RoundUp",
             "body: (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below half rest) 1 (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below rest half) 0 (prim remainder quotient 2 0 : Nat)))",
         ),
     ] {
@@ -5134,7 +5134,7 @@ fn kernel_kn_72() {
     );
 }
 
-/// `KN-57`: The q4 group sum is defined in LexLean, not Rust: output k of Engine.Stage.Q4Sum::run is the 32-term sum of each signed 4-bit weight code less 8 times the signed 16-bit activation code, written as a two's complement word; Lean proves, for every input, that the word plus the negative terms equals the positive terms plus 2^32 when the sum is negative, that the word is below 2^31 exactly when the sum is not negative, and that each side is at most 2^24, over the shipped stage, and that its one product, the native multiply, equals Engine.Word::mulB for every multiplier up to 8
+/// `KN-57`: The q4 group sum is defined in LexLean, not Rust: output k of Engine.Stage.Q4Sum::q4SumRun is the 32-term sum of each signed 4-bit weight code less 8 times the signed 16-bit activation code, written as a two's complement word; Lean proves, for every input, that the word plus the negative terms equals the positive terms plus 2^32 when the sum is negative, that the word is below 2^31 exactly when the sum is not negative, and that each side is at most 2^24, over the shipped stage, and that its one product, the native multiply, equals Engine.Word::mulB for every multiplier up to 8
 #[test]
 fn kernel_kn_57() {
     assert_proofs_are_gated();
@@ -5167,13 +5167,13 @@ fn kernel_kn_57() {
     assert_pinned(
         &proofs,
         "times_bound",
-        "((a <= 65536) -> ((w <= 8) -> ((Engine.Stage.Q4Sum::times a w) <= 524288)))",
+        "((a <= 65536) -> ((w <= 8) -> ((Engine.Stage.Q4Sum::q4SumTimes a w) <= 524288)))",
         "Quot.sound, propext",
     );
     assert_pinned(
         &proofs,
         "times_exact",
-        "((w <= 8) -> ((Engine.Stage.Q4Sum::times a w) = (Engine.Word::mulB (four) a w)))",
+        "((w <= 8) -> ((Engine.Stage.Q4Sum::q4SumTimes a w) = (Engine.Word::mulB (four) a w)))",
         "Quot.sound, propext",
     );
     // The proofs are about the shipped stage, not a copy of it.
@@ -5183,12 +5183,12 @@ fn kernel_kn_57() {
         "the proofs must read the stage, not restate it"
     );
     assert!(
-        declaration(&stage, "times").contains("body: (prim multiply a w : Nat)"),
+        declaration(&stage, "q4SumTimes").contains("body: (prim multiply a w : Nat)"),
         "the stage multiplies natively"
     );
 }
 
-/// `KN-58`: The product of a group sum and its IEEE half scale is defined in LexLean, not Rust: Engine.Stage.HalfScale::run writes, per group, a sign word, the product of the sum's magnitude and the half's significand as two little-endian limbs, and the offset max(exponent, 1) - 1 at which that product stands in units of 2^-24, multiplying by Engine.Word::mulB; Lean proves, for every input, that the product is below 2^35 and its high limb below 8 whenever the sum's magnitude is at most 2^24, that the offset is at most 30, that the product shifted by its offset is below 2^64, and that a zero product is never negative
+/// `KN-58`: The product of a group sum and its IEEE half scale is defined in LexLean, not Rust: Engine.Stage.HalfScale::halfScaleRun writes, per group, a sign word, the product of the sum's magnitude and the half's significand as two little-endian limbs, and the offset max(exponent, 1) - 1 at which that product stands in units of 2^-24, multiplying by Engine.Word::mulB; Lean proves, for every input, that the product is below 2^35 and its high limb below 8 whenever the sum's magnitude is at most 2^24, that the offset is at most 30, that the product shifted by its offset is below 2^64, and that a zero product is never negative
 #[test]
 fn kernel_kn_58() {
     assert_proofs_are_gated();
@@ -5197,7 +5197,7 @@ fn kernel_kn_58() {
     assert_pinned(
         &proofs,
         "product_bound",
-        "(((16777216 <? (Engine.Stage.HalfScale::sumMag w)) || ((Engine.Stage.HalfScale::product w h) <? 34359738368)) = true)",
+        "(((16777216 <? (Engine.Stage.HalfScale::sumMag w)) || ((Engine.Stage.HalfScale::halfScaleProduct w h) <? 34359738368)) = true)",
         "Quot.sound, propext",
     );
     assert_pinned(
@@ -5215,7 +5215,7 @@ fn kernel_kn_58() {
     assert_pinned(
         &proofs,
         "size_bound",
-        "(((16777216 <? (Engine.Stage.HalfScale::sumMag w)) || ((Engine.Stage.HalfScale::size w h) <? 18446744073709551616)) = true)",
+        "(((16777216 <? (Engine.Stage.HalfScale::sumMag w)) || ((Engine.Stage.HalfScale::halfScaleSize w h) <? 18446744073709551616)) = true)",
         "Quot.sound, propext",
     );
     assert_pinned(
@@ -5251,7 +5251,7 @@ fn kernel_kn_58() {
     assert_pinned(
         &proofs,
         "scaled_zero_is_not_negative",
-        "(((Engine.Stage.HalfScale::product w h) = 0) -> ((Engine.Stage.HalfScale::sign w h) = 0))",
+        "(((Engine.Stage.HalfScale::halfScaleProduct w h) = 0) -> ((Engine.Stage.HalfScale::sign w h) = 0))",
         "Quot.sound, propext",
     );
     // The proofs read the stage itself, which has no product of two
@@ -5264,21 +5264,22 @@ fn kernel_kn_58() {
     );
     for (name, body) in [
         (
-            "product",
+            "halfScaleProduct",
             "body: (Engine.Word::mulB (eleven) (sumMag word) (mantissa half))",
         ),
         ("offset", "body: (prim subtract (exponent half) 1 : Nat)"),
         (
-            "size",
-            "body: (shiftSteps (product word half) (offset half) 29)",
+            "halfScaleSize",
+            "body: (shiftSteps (halfScaleProduct word half) (offset half) 29)",
         ),
     ] {
         assert!(declaration(&stage, name).contains(body), "{name} changed");
     }
     // Per group: the sign, the product's two limbs and the offset.
     assert!(
-        declaration(&stage, "runFrom")
-            .contains("(cons (offset (halfAt scales g)) (runFrom sums scales (g + 1) rest))"),
+        declaration(&stage, "halfScaleRunFrom").contains(
+            "(cons (offset (halfAt scales g)) (halfScaleRunFrom sums scales (g + 1) rest))"
+        ),
         "a group writes its sign, the product's limbs and the offset"
     );
     assert_eq!(
@@ -5390,7 +5391,7 @@ fn kernel_kn_71() {
     assert_pinned(
         &proofs,
         "picked_below_seen",
-        "((project (Engine.Step::feedPick (Engine.Step::freshPick) (cons opening logits)) best) < (1 + (Engine.Stage.Greedy::size logits)))",
+        "((project (Engine.Step::feedPick (Engine.Step::freshPick) (cons opening logits)) best) < (1 + (Engine.Stage.Greedy::greedySize logits)))",
         "Quot.sound, propext",
     );
     for fixture in [
@@ -5457,7 +5458,7 @@ fn kernel_kn_71() {
     );
 }
 
-/// `KN-59`: The row register is defined in LexLean, not Rust: Engine.Stage.RowSum::run places each group's product from KN-58 at bit offset + 168 - e, where e is the group's signed activation power, in a 384-bit two's complement register of twelve words whose bit 0 weighs 2^-192, adding it or, for a negative group, its complement plus one, column by column with one carry; Lean proves, for every input, that each row's twelve output words have the value Engine.Stage.Accumulate::rowTotal, the sum of the row's signed terms modulo 2^384, that run emits exactly those words row after row, that each column sum over n groups is at most n(2^32 - 1), and that adding a term, or its complement with carry one, into a register of words gives the register plus the term, or plus 2^384 minus it
+/// `KN-59`: The row register is defined in LexLean, not Rust: Engine.Stage.RowSum::rowSumRun places each group's product from KN-58 at bit offset + 168 - e, where e is the group's signed activation power, in a 384-bit two's complement register of twelve words whose bit 0 weighs 2^-192, adding it or, for a negative group, its complement plus one, column by column with one carry; Lean proves, for every input, that each row's twelve output words have the value Engine.Stage.Accumulate::rowTotal, the sum of the row's signed terms modulo 2^384, that run emits exactly those words row after row, that each column sum over n groups is at most n(2^32 - 1), and that adding a term, or its complement with carry one, into a register of words gives the register plus the term, or plus 2^384 minus it
 #[test]
 fn kernel_kn_59() {
     assert_proofs_are_gated();
@@ -5480,13 +5481,13 @@ fn kernel_kn_59() {
     assert_pinned(
         &proofs,
         "run_row",
-        "((Engine.Stage.RowSum::runWords e p u row 0 (total0 e p u row) (n + 12)) = (cons (Engine.Stage.RowSum::word (total0 e p u row)) (cons (Engine.Stage.RowSum::word (total1 e p u row)) (cons (Engine.Stage.RowSum::word (total2 e p u row)) (cons (Engine.Stage.RowSum::word (total3 e p u row)) (cons (Engine.Stage.RowSum::word (total4 e p u row)) (cons (Engine.Stage.RowSum::word (total5 e p u row)) (cons (Engine.Stage.RowSum::word (total6 e p u row)) (cons (Engine.Stage.RowSum::word (total7 e p u row)) (cons (Engine.Stage.RowSum::word (total8 e p u row)) (cons (Engine.Stage.RowSum::word (total9 e p u row)) (cons (Engine.Stage.RowSum::word (total10 e p u row)) (cons (Engine.Stage.RowSum::word (total11 e p u row)) (Engine.Stage.RowSum::runWords e p u (row + 1) 0 (total0 e p u (row + 1)) n))))))))))))))",
+        "((Engine.Stage.RowSum::runWords e p u row 0 (total0 e p u row) (n + 12)) = (cons (Engine.Stage.RowSum::rowSumWord (total0 e p u row)) (cons (Engine.Stage.RowSum::rowSumWord (total1 e p u row)) (cons (Engine.Stage.RowSum::rowSumWord (total2 e p u row)) (cons (Engine.Stage.RowSum::rowSumWord (total3 e p u row)) (cons (Engine.Stage.RowSum::rowSumWord (total4 e p u row)) (cons (Engine.Stage.RowSum::rowSumWord (total5 e p u row)) (cons (Engine.Stage.RowSum::rowSumWord (total6 e p u row)) (cons (Engine.Stage.RowSum::rowSumWord (total7 e p u row)) (cons (Engine.Stage.RowSum::rowSumWord (total8 e p u row)) (cons (Engine.Stage.RowSum::rowSumWord (total9 e p u row)) (cons (Engine.Stage.RowSum::rowSumWord (total10 e p u row)) (cons (Engine.Stage.RowSum::rowSumWord (total11 e p u row)) (Engine.Stage.RowSum::runWords e p u (row + 1) 0 (total0 e p u (row + 1)) n))))))))))))))",
         "Quot.sound, propext",
     );
     assert_pinned(
         &proofs,
         "run_starts_at_row_zero",
-        "((Engine.Stage.RowSum::run e p u rows) = (Engine.Stage.RowSum::runWords e p u 0 0 (total0 e p u 0) (prim multiply 12 rows : Nat)))",
+        "((Engine.Stage.RowSum::rowSumRun e p u rows) = (Engine.Stage.RowSum::runWords e p u 0 0 (total0 e p u 0) (prim multiply 12 rows : Nat)))",
         "propext",
     );
     assert_pinned(
@@ -5516,7 +5517,7 @@ fn kernel_kn_59() {
     assert_pinned(
         &proofs,
         "output_is_word",
-        "((Engine.Stage.RowSum::word x) < 4294967296)",
+        "((Engine.Stage.RowSum::rowSumWord x) < 4294967296)",
         "Quot.sound, propext",
     );
     assert_pinned(
@@ -5551,10 +5552,10 @@ fn kernel_kn_59() {
     for (name, body) in [
         (
             "position",
-            "body: (word (((entryAt entries g 3) + 168) + (prim subtract 4294967296 (word (Engine.Stage.Greedy::nth powers (prim remainder g units 0 : Nat))) : Nat)))",
+            "body: (rowSumWord (((entryAt entries g 3) + 168) + (prim subtract 4294967296 (rowSumWord (Engine.Stage.Greedy::nth powers (prim remainder g units 0 : Nat))) : Nat)))",
         ),
         (
-            "run",
+            "rowSumRun",
             "body: (runWords entries powers units 0 0 (startTotal entries powers units 0) (prim multiply 12 rows : Nat))",
         ),
     ] {
@@ -5565,7 +5566,7 @@ fn kernel_kn_59() {
     }
 }
 
-/// `KN-81`: Softmax over a row of scores is defined in LexLean, not Rust: Engine.Stage.Softmax::run reads each score as a signed 64-bit value in two little-endian words, weights it by exp2Neg (KN-56) of the largest score less its own, and writes each weight times 2^30 over the exact sum of the weights, rounded half to even; Lean proves, for every row, that no score is above the largest, that each weight is exp2Neg's, and that a non-empty row's sum is at least 2^30, and evaluates the stage equal to crates/exact's softmax_exp2 on nine rows, which the kernel test replays against the Rust
+/// `KN-81`: Softmax over a row of scores is defined in LexLean, not Rust: Engine.Stage.Softmax::softmaxRun reads each score as a signed 64-bit value in two little-endian words, weights it by exp2Neg (KN-56) of the largest score less its own, and writes each weight times 2^30 over the exact sum of the weights, rounded half to even; Lean proves, for every row, that no score is above the largest, that each weight is exp2Neg's, and that a non-empty row's sum is at least 2^30, and evaluates the stage equal to crates/exact's softmax_exp2 on nine rows, which the kernel test replays against the Rust
 #[test]
 fn kernel_kn_81() {
     assert_proofs_are_gated();
@@ -5580,7 +5581,7 @@ fn kernel_kn_81() {
     assert_pinned(
         &proofs,
         "weight_is_exp2",
-        "((Engine.Stage.Softmax::weightOf d) = (Engine.Stage.Exp2::exp2Neg d))",
+        "((Engine.Stage.Softmax::weightOf d) = (Engine.Stage.Exp2::exp2Exp2Neg d))",
         "Quot.sound, propext",
     );
     assert_pinned(
@@ -5595,8 +5596,8 @@ fn kernel_kn_81() {
         "the proofs must read the stage, not restate it"
     );
     assert!(
-        declaration(&stage, "weightAt").contains("Engine.Stage.Exp2::exp2Neg")
-            || declaration(&stage, "weightOf").contains("Engine.Stage.Exp2::exp2Neg"),
+        declaration(&stage, "weightAt").contains("Engine.Stage.Exp2::exp2Exp2Neg")
+            || declaration(&stage, "weightOf").contains("Engine.Stage.Exp2::exp2Exp2Neg"),
         "the weights must be KN-56's exp2Neg"
     );
     // Each row Lean evaluated is replayed through the Rust: the stage and
@@ -5609,7 +5610,7 @@ fn kernel_kn_81() {
             "softmax_row_{rows} must be evaluated by Lean:\n{found}"
         );
         let statement = found
-            .split("statement: ((Engine.Stage.Softmax::run ")
+            .split("statement: ((Engine.Stage.Softmax::softmaxRun ")
             .nth(1)
             .unwrap_or_else(|| panic!("softmax_row_{rows} is not an evaluation of run"));
         let (words, rest) = cons_list(statement);
@@ -5844,7 +5845,7 @@ fn kernel_kn_95() {
     );
 }
 
-/// `KN-62`: One attention head is defined in LexLean, not Rust: Engine.Stage.Attention::attend sums each cached key's binary32 products with the query exactly and rounds once by Engine.Stage.Binary32::round, takes each score's softmax exponent, runs KN-81's softmax, and sums the weights times each cached value exactly and rounds once, reading grouped-query key and value heads; Lean proves every score and output is a word and a head gives head_dim words, and evaluates heads and roundings that the kernel test replays through cpu-decode's attend_head and crates/exact's round_to_binary32
+/// `KN-62`: One attention head is defined in LexLean, not Rust: Engine.Stage.Attention::attend sums each cached key's binary32 products with the query exactly and rounds once by Engine.Stage.Binary32::binary32Round, takes each score's softmax exponent, runs KN-81's softmax, and sums the weights times each cached value exactly and rounds once, reading grouped-query key and value heads; Lean proves every score and output is a word and a head gives head_dim words, and evaluates heads and roundings that the kernel test replays through cpu-decode's attend_head and crates/exact's round_to_binary32
 #[test]
 fn kernel_kn_62() {
     assert_proofs_are_gated();
@@ -5913,7 +5914,7 @@ fn kernel_kn_62() {
             "binary32_row_{rows} must be evaluated by Lean:\n{found}"
         );
         let statement = found
-            .split("statement: ((Engine.Stage.Binary32::round ")
+            .split("statement: ((Engine.Stage.Binary32::binary32Round ")
             .nth(1)
             .unwrap_or_else(|| panic!("binary32_row_{rows} is not an evaluation of round"));
         let (args, result) = statement.split_once(") = ").expect("an equation");
@@ -5941,7 +5942,7 @@ fn kernel_kn_62() {
     assert!(rows >= 12, "twelve roundings are evaluated, found {rows}");
 }
 
-/// `KN-63`: A row's register is rounded to binary32 in LexLean, not Rust: Engine.Stage.RowFinish::run reads each row's twelve words from KN-59 as a 384-bit two's-complement value whose bit 0 weighs 2^-192 and rounds it once by Engine.Stage.Binary32::round, ties to even; Lean proves every output is a word and run gives one word a row, and evaluates rows that the kernel test replays through crates/exact's round_to_binary32
+/// `KN-63`: A row's register is rounded to binary32 in LexLean, not Rust: Engine.Stage.RowFinish::rowFinishRun reads each row's twelve words from KN-59 as a 384-bit two's-complement value whose bit 0 weighs 2^-192 and rounds it once by Engine.Stage.Binary32::binary32Round, ties to even; Lean proves every output is a word and run gives one word a row, and evaluates rows that the kernel test replays through crates/exact's round_to_binary32
 #[test]
 fn kernel_kn_63() {
     assert_proofs_are_gated();
@@ -5960,7 +5961,7 @@ fn kernel_kn_63() {
             "row_finish_row_{rows} must be evaluated by Lean:\n{found}"
         );
         let statement = found
-            .split("statement: ((Engine.Stage.RowFinish::run ")
+            .split("statement: ((Engine.Stage.RowFinish::rowFinishRun ")
             .nth(1)
             .unwrap_or_else(|| panic!("row_finish_row_{rows} is not an evaluation of run"));
         let (words, rest) = cons_list(statement);
@@ -5992,7 +5993,7 @@ fn kernel_kn_63() {
     assert!(rows >= 8, "eight rows are evaluated, found {rows}");
 }
 
-/// `KN-83`: SiLU is defined in LexLean, not Rust: Engine.Stage.Silu::run reads each value as a signed 64-bit integer in units of 2^-16 in two little-endian words, takes its exponent |x| log2(e) in units of 2^-8 rounded half to even, its weight by exp2Neg (KN-56), and writes x 2^30 / (2^30 + w), or x w / (2^30 + w) below zero, rounded half to even; Lean proves run gives two words a value, and evaluates rows that the kernel test replays through crates/exact's silu
+/// `KN-83`: SiLU is defined in LexLean, not Rust: Engine.Stage.Silu::siluRun reads each value as a signed 64-bit integer in units of 2^-16 in two little-endian words, takes its exponent |x| log2(e) in units of 2^-8 rounded half to even, its weight by exp2Neg (KN-56), and writes x 2^30 / (2^30 + w), or x w / (2^30 + w) below zero, rounded half to even; Lean proves run gives two words a value, and evaluates rows that the kernel test replays through crates/exact's silu
 #[test]
 fn kernel_kn_83() {
     assert_proofs_are_gated();
@@ -6009,7 +6010,7 @@ fn kernel_kn_83() {
             "silu_row_{rows} must be evaluated by Lean:\n{found}"
         );
         let statement = found
-            .split("statement: ((Engine.Stage.Silu::run ")
+            .split("statement: ((Engine.Stage.Silu::siluRun ")
             .nth(1)
             .unwrap_or_else(|| panic!("silu_row_{rows} is not an evaluation of run"));
         let (words, rest) = cons_list(statement);
@@ -6033,7 +6034,7 @@ fn kernel_kn_83() {
     assert!(rows >= 1, "a row is evaluated, found {rows}");
 }
 
-/// `KN-90`: The feed-forward's fixed-point entry and gated product are defined in LexLean, not Rust: Engine.Stage.Gated::entry puts a binary32 gate value on units of 2^-16, rounded half to even, as cpu-decode's shift_even, and gatedWord multiplies its SiLU (KN-83) by the up value exactly and rounds once by KN-62's Binary32::round, as cpu-decode's round_exact step; Lean proves every product is a word and one output a pair, and evaluates entries and products that the kernel test replays through cpu-decode's arithmetic on crates/exact's silu and round_exact
+/// `KN-90`: The feed-forward's fixed-point entry and gated product are defined in LexLean, not Rust: Engine.Stage.Gated::gatedEntry puts a binary32 gate value on units of 2^-16, rounded half to even, as cpu-decode's shift_even, and gatedWord multiplies its SiLU (KN-83) by the up value exactly and rounds once by KN-62's Binary32::round, as cpu-decode's round_exact step; Lean proves every product is a word and one output a pair, and evaluates entries and products that the kernel test replays through cpu-decode's arithmetic on crates/exact's silu and round_exact
 #[test]
 fn kernel_kn_90() {
     use hologram_ai_exact::Dyadic;
@@ -6246,7 +6247,7 @@ fn kernel_kn_87() {
     );
 }
 
-/// `KN-85`: RMS norm is defined in LexLean, not Rust: Engine.Stage.RmsNorm::run reads values and weights as signed 64-bit integers in units of 2^-16, takes r, the largest integer with count r^2 at most (the sum of squares plus count epsilon) 2^32, by the digit-by-digit integer root (KN-43), and writes each value times its weight times 2^16 over r, rounded half to even (KN-44), refusing a row whose root is 0; Lean proves run gives two words a value, and evaluates roots and rows that the kernel test replays through crates/exact's integer_root and rms_norm
+/// `KN-85`: RMS norm is defined in LexLean, not Rust: Engine.Stage.RmsNorm::rmsNormRun reads values and weights as signed 64-bit integers in units of 2^-16, takes r, the largest integer with count r^2 at most (the sum of squares plus count epsilon) 2^32, by the digit-by-digit integer root (KN-43), and writes each value times its weight times 2^16 over r, rounded half to even (KN-44), refusing a row whose root is 0; Lean proves run gives two words a value, and evaluates roots and rows that the kernel test replays through crates/exact's integer_root and rms_norm
 #[test]
 fn kernel_kn_85() {
     assert_proofs_are_gated();
@@ -6265,7 +6266,7 @@ fn kernel_kn_85() {
     let statement = found.split("statement: (").nth(1).expect("a statement");
     let (asked, expected) = statement.split_once(") = ").expect("an equation");
     let rust: Vec<u64> = asked
-        .split("Engine.Stage.RmsNorm::integerRoot ")
+        .split("Engine.Stage.RmsNorm::rmsNormIntegerRoot ")
         .skip(1)
         .map(|v| {
             let v: u128 = v.split(')').next().unwrap_or(v).parse().expect("a value");
@@ -6284,7 +6285,7 @@ fn kernel_kn_85() {
             "rms_row_{rows} must be evaluated by Lean:\n{found}"
         );
         let statement = found
-            .split("statement: ((Engine.Stage.RmsNorm::run ")
+            .split("statement: ((Engine.Stage.RmsNorm::rmsNormRun ")
             .nth(1)
             .unwrap_or_else(|| panic!("rms_row_{rows} is not an evaluation of run"));
         let (values, rest) = cons_list(statement);
@@ -6768,7 +6769,7 @@ fn kernel_kn_92() {
     assert!(rows >= 3, "three heads are evaluated, found {rows}");
 }
 
-/// `KN-93`: A q4 product is defined in LexLean, not Rust: Engine.Stage.Q4Product::product puts the input on KN-61's sixteen-bit codes and group powers, multiplies each code by its four-bit weight less the block's zero point (eight, or packed) and by the block's f16 or binary32 scale, exactly, each group at its own power, and rounds each row once by KN-62's Binary32::round, as cpu-decode's products through crates/exact's q4_product_with; Lean proves every row is a word and the product gives one output a row, and evaluates products that the kernel test replays through q4_product_with
+/// `KN-93`: A q4 product is defined in LexLean, not Rust: Engine.Stage.Q4Product::q4ProductProduct puts the input on KN-61's sixteen-bit codes and group powers, multiplies each code by its four-bit weight less the block's zero point (eight, or packed) and by the block's f16 or binary32 scale, exactly, each group at its own power, and rounds each row once by KN-62's Binary32::round, as cpu-decode's products through crates/exact's q4_product_with; Lean proves every row is a word and the product gives one output a row, and evaluates products that the kernel test replays through q4_product_with
 #[test]
 fn kernel_kn_93() {
     use hologram_ai_exact::{Grouping, Q4Matrix, Q4Scales, Q4Zeros, Scheme, Width};
@@ -6806,7 +6807,7 @@ fn kernel_kn_93() {
             "{name} must be evaluated by Lean:\n{found}"
         );
         let statement = found
-            .split("statement: ((Engine.Stage.Q4Product::product ")
+            .split("statement: ((Engine.Stage.Q4Product::q4ProductProduct ")
             .nth(1)
             .expect("an evaluation of product");
         let (input, rest) = joined_list(statement);
@@ -7226,7 +7227,7 @@ body: {text}"
             at += 1;
             let found = declaration(&proofs, &row);
             let Some(statement) = found
-            .split(&format!("statement: ((Engine.Stage.Decode::logits ({name}) (Engine.Stage.Decode::feed ({name}) (Engine.Stage.Decode::fresh) "))
+            .split(&format!("statement: ((Engine.Stage.Decode::logits ({name}) (Engine.Stage.Decode::decodeFeed ({name}) (Engine.Stage.Decode::fresh) "))
             .nth(1)
         else {
             continue;
@@ -7262,7 +7263,7 @@ body: {text}"
     assert!(rows >= 2, "a step is evaluated on each model, found {rows}");
 }
 
-/// `KN-98`: A prompt streams into the decode step in chunks of any size: Lean proves, for every model, every state and every split of the tokens, that Engine.Stage.Decode::feed of one chunk then the next gives the state feed of the two joined gives, every layer's keys and values, the last row and the position the same (feed_cut), by induction and never at a fixture
+/// `KN-98`: A prompt streams into the decode step in chunks of any size: Lean proves, for every model, every state and every split of the tokens, that Engine.Stage.Decode::decodeFeed of one chunk then the next gives the state feed of the two joined gives, every layer's keys and values, the last row and the position the same (feed_cut), by induction and never at a fixture
 #[test]
 fn kernel_kn_98() {
     assert_proofs_are_gated();
@@ -7275,7 +7276,7 @@ fn kernel_kn_98() {
     fed : Engine.Stage.Decode::Fed,
     later : (List Nat)
   ],",
-        "statement: ((Engine.Stage.Decode::feed m (Engine.Stage.Decode::feed m fed early) later) = (Engine.Stage.Decode::feed m fed (Engine.Word::joined early later))),",
+        "statement: ((Engine.Stage.Decode::decodeFeed m (Engine.Stage.Decode::decodeFeed m fed early) later) = (Engine.Stage.Decode::decodeFeed m fed (Engine.Word::joined early later))),",
         "proof: induction{",
         "scrutinee: early",
     ] {
@@ -7289,8 +7290,8 @@ fn kernel_kn_98() {
     );
     let decode = model("app/src/Engine/Stage/Decode.lex.tex");
     assert!(
-        declaration(&decode, "feed")
-            .contains("| List.cons token rest => (feed m (stepFed m fed token) rest)),"),
+        declaration(&decode, "decodeFeed")
+            .contains("| List.cons token rest => (decodeFeed m (stepFed m fed token) rest)),"),
         "feed is the step folded over the tokens"
     );
 }

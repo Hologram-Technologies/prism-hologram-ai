@@ -26,35 +26,35 @@ definition{
 theorem{
   name: requant_min_bound,
   parameters: [x : Nat],
-  statement: ((Engine.Stage.Requant::minOf x 32767) <= 32767),
-  proof: linear_arithmetic{definitions: [Engine.Stage.Requant::minOf]},
+  statement: ((Engine.Stage.Requant::requantMinOf x 32767) <= 32767),
+  proof: linear_arithmetic{definitions: [Engine.Stage.Requant::requantMinOf]},
   axioms: [Quot.sound, propext]
 }
 
 theorem{
   name: requant_magnitude_bound,
   parameters: [a : Nat, top : Nat, k : Nat],
-  statement: ((Engine.Stage.Requant::magnitude a top k) <= 32767),
-  proof: simplify{definitions: [requant_min_bound, Engine.Stage.Requant::magnitude]},
+  statement: ((Engine.Stage.Requant::requantMagnitude a top k) <= 32767),
+  proof: simplify{definitions: [requant_min_bound, Engine.Stage.Requant::requantMagnitude]},
   axioms: [Quot.sound, propext]
 }
 
 theorem{
   name: requant_signed_given,
   parameters: [f : Nat, m : Nat],
-  statement: ((m <= 32767) -> ((((Engine.Stage.Greedy::pick f (Engine.Stage.Requant::word (prim subtract 4294967296 m : Nat)) m) <=? 32767) || (4294934529 <=? (Engine.Stage.Greedy::pick f (Engine.Stage.Requant::word (prim subtract 4294967296 m : Nat)) m))) = true)),
+  statement: ((m <= 32767) -> ((((Engine.Stage.Greedy::pick f (Engine.Stage.Requant::requantWord (prim subtract 4294967296 m : Nat)) m) <=? 32767) || (4294934529 <=? (Engine.Stage.Greedy::pick f (Engine.Stage.Requant::requantWord (prim subtract 4294967296 m : Nat)) m))) = true)),
   proof: induction{
     branches: [
       {
         proof: linear_arithmetic{
-          definitions: [Engine.Stage.Greedy::pick, Engine.Stage.Requant::word]
+          definitions: [Engine.Stage.Greedy::pick, Engine.Stage.Requant::requantWord]
         },
         binders: [],
         constructor: zero
       },
       {
         proof: linear_arithmetic{
-          definitions: [Engine.Stage.Greedy::pick, Engine.Stage.Requant::word]
+          definitions: [Engine.Stage.Greedy::pick, Engine.Stage.Requant::requantWord]
         },
         binders: [rest, hypothesis],
         constructor: succ
@@ -138,7 +138,7 @@ theorem{
 theorem{
   name: requant_codes_step,
   parameters: [inputs : (List Nat), g : Nat, i : Nat, top : Nat, k : Nat, rest : Nat],
-  statement: ((Engine.Stage.Requant::codesFrom inputs g i top k (rest + 1)) = (cons (Engine.Stage.Requant::code (Engine.Stage.Requant::inputAt inputs g i) top k) (match (Engine.Stage.Requant::equal i 31)
+  statement: ((Engine.Stage.Requant::codesFrom inputs g i top k (rest + 1)) = (cons (Engine.Stage.Requant::code (Engine.Stage.Requant::inputAt inputs g i) top k) (match (Engine.Stage.Requant::requantEqual i 31)
     | Nat.zero => (Engine.Stage.Requant::codesFrom inputs g (i + 1) top k rest)
     | Nat.succ last => (Engine.Stage.Requant::codesFrom inputs (g + 1) 0 (Engine.Stage.Requant::best inputs (g + 1)) (Engine.Stage.Requant::shiftOf (Engine.Stage.Requant::best inputs (g + 1))) rest)))),
   proof: reflexivity{},
@@ -180,7 +180,7 @@ theorem{
     definitions: [
       Engine.Stage.Greedy::pick,
       Engine.Stage.Requant::power,
-      Engine.Stage.Requant::word
+      Engine.Stage.Requant::requantWord
     ]
   },
   axioms: [Quot.sound, propext]

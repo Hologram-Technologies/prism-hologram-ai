@@ -16,16 +16,18 @@ theorem{
     fed : Engine.Stage.Decode::Fed,
     later : (List Nat)
   ],
-  statement: ((Engine.Stage.Decode::feed m (Engine.Stage.Decode::feed m fed early) later) = (Engine.Stage.Decode::feed m fed (Engine.Word::joined early later))),
+  statement: ((Engine.Stage.Decode::decodeFeed m (Engine.Stage.Decode::decodeFeed m fed early) later) = (Engine.Stage.Decode::decodeFeed m fed (Engine.Word::joined early later))),
   proof: induction{
     branches: [
       {
-        proof: simplify{definitions: [Engine.Stage.Decode::feed, Engine.Word::joined]},
+        proof: simplify{definitions: [Engine.Stage.Decode::decodeFeed, Engine.Word::joined]},
         binders: [],
         constructor: nil
       },
       {
-        proof: simplify{definitions: [hypothesis, Engine.Stage.Decode::feed, Engine.Word::joined]},
+        proof: simplify{
+          definitions: [hypothesis, Engine.Stage.Decode::decodeFeed, Engine.Word::joined]
+        },
         binders: [head, rest, hypothesis],
         constructor: cons
       }
@@ -63,12 +65,12 @@ theorem{
 theorem{
   name: feed_position,
   parameters: [m : Engine.Stage.Decode::Model, tokens : (List Nat), fed : Engine.Stage.Decode::Fed],
-  statement: ((project (Engine.Stage.Decode::feed m fed tokens) position) = ((project fed position) + (Engine.Stage.Greedy::size tokens))),
+  statement: ((project (Engine.Stage.Decode::decodeFeed m fed tokens) position) = ((project fed position) + (Engine.Stage.Greedy::greedySize tokens))),
   proof: induction{
     branches: [
       {
         proof: simplify{
-          definitions: [plus_zero, Engine.Stage.Decode::feed, Engine.Stage.Greedy::size]
+          definitions: [plus_zero, Engine.Stage.Decode::decodeFeed, Engine.Stage.Greedy::greedySize]
         },
         binders: [],
         constructor: nil
@@ -78,9 +80,9 @@ theorem{
           definitions: [
             hypothesis,
             one_moves_right,
-            Engine.Stage.Decode::feed,
+            Engine.Stage.Decode::decodeFeed,
             Engine.Stage.Decode::stepFed,
-            Engine.Stage.Greedy::size
+            Engine.Stage.Greedy::greedySize
           ]
         },
         binders: [head, rest, hypothesis],
@@ -110,7 +112,7 @@ definition{
 theorem{
   name: decode_row_0,
   parameters: [],
-  statement: ((Engine.Stage.Decode::logits (qwen3Model) (Engine.Stage.Decode::feed (qwen3Model) (Engine.Stage.Decode::fresh) (cons 5 (cons 0 (nil Nat))))) = (cons 1066208598 (cons 1039248504 (cons 3185525980 (cons 1054866832 (cons 3206244937 (cons 3187007303 (cons 1035452992 (cons 3195275099 (nil Nat)))))))))),
+  statement: ((Engine.Stage.Decode::logits (qwen3Model) (Engine.Stage.Decode::decodeFeed (qwen3Model) (Engine.Stage.Decode::fresh) (cons 5 (cons 0 (nil Nat))))) = (cons 1066208598 (cons 1039248504 (cons 3185525980 (cons 1054866832 (cons 3206244937 (cons 3187007303 (cons 1035452992 (cons 3195275099 (nil Nat)))))))))),
   proof: reflexivity{},
   axioms: []
 }
@@ -118,7 +120,7 @@ theorem{
 theorem{
   name: decode_row_1,
   parameters: [],
-  statement: ((Engine.Stage.Decode::logits (qwen2Model) (Engine.Stage.Decode::feed (qwen2Model) (Engine.Stage.Decode::fresh) (cons 5 (cons 0 (nil Nat))))) = (cons 1067800979 (cons 3185888301 (cons 1050132319 (cons 1057182329 (cons 3211768165 (cons 3187942225 (cons 1052399520 (cons 3204651665 (nil Nat)))))))))),
+  statement: ((Engine.Stage.Decode::logits (qwen2Model) (Engine.Stage.Decode::decodeFeed (qwen2Model) (Engine.Stage.Decode::fresh) (cons 5 (cons 0 (nil Nat))))) = (cons 1067800979 (cons 3185888301 (cons 1050132319 (cons 1057182329 (cons 3211768165 (cons 3187942225 (cons 1052399520 (cons 3204651665 (nil Nat)))))))))),
   proof: reflexivity{},
   axioms: []
 }

@@ -114,12 +114,12 @@ definition{
 }
 
 definition{
-  name: feed,
+  name: decodeFeed,
   parameters: [m : Model, fed : Fed, tokens : (List Nat)],
   result: Fed,
   body: (match tokens
     | List.nil => fed
-    | List.cons token rest => (feed m (stepFed m fed token) rest)),
+    | List.cons token rest => (decodeFeed m (stepFed m fed token) rest)),
   recursive_argument: tokens
 }
 
@@ -148,14 +148,14 @@ definition{
   name: countOf,
   parameters: [kind : Nat, a : Nat, tokens : (List Nat)],
   result: Nat,
-  body: (if (kind =? 3) then (Engine.Stage.Greedy::size tokens) else a)
+  body: (if (kind =? 3) then (Engine.Stage.Greedy::greedySize tokens) else a)
 }
 
 definition{
   name: fedAfter,
   parameters: [m : Model, r : Run, kind : Nat, a : Nat, b : Nat, tokens : (List Nat)],
   result: Fed,
-  body: (if (((project r phase) =? 4) || ((project r phase) =? 5)) then (project r fed) else (if (kind =? 1) then (if (Engine.Session::opens (project r phase) a b) then (fresh) else (project r fed)) else (if (kind =? 3) then (if (Engine.Session::prompts (project r phase) (project (project r fed) position) (project r capacity) (Engine.Stage.Greedy::size tokens)) then (feed m (project r fed) tokens) else (project r fed)) else (if (kind =? 4) then (if (Engine.Session::generates (project r phase) (project (project r fed) position) (project r capacity) a b) then (stepFed m (project r fed) (next m (project r fed))) else (project r fed)) else (project r fed)))))
+  body: (if (((project r phase) =? 4) || ((project r phase) =? 5)) then (project r fed) else (if (kind =? 1) then (if (Engine.Session::opens (project r phase) a b) then (fresh) else (project r fed)) else (if (kind =? 3) then (if (Engine.Session::prompts (project r phase) (project (project r fed) position) (project r capacity) (Engine.Stage.Greedy::greedySize tokens)) then (decodeFeed m (project r fed) tokens) else (project r fed)) else (if (kind =? 4) then (if (Engine.Session::generates (project r phase) (project (project r fed) position) (project r capacity) a b) then (stepFed m (project r fed) (next m (project r fed))) else (project r fed)) else (project r fed)))))
 }
 
 definition{

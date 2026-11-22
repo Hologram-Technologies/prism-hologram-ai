@@ -578,19 +578,19 @@ statement = "The base-two exponent of softmax is defined in LexLean, not Rust: e
 id = "KN-57"
 level = "build"
 suite = "kernel"
-statement = "The q4 group sum is defined in LexLean, not Rust: output k of Engine.Stage.Q4Sum::run is the 32-term sum of each signed 4-bit weight code less 8 times the signed 16-bit activation code, written as a two's complement word; Lean proves, for every input, that the word plus the negative terms equals the positive terms plus 2^32 when the sum is negative, that the word is below 2^31 exactly when the sum is not negative, and that each side is at most 2^24, over the shipped stage, and that its one product, the native multiply, equals Engine.Word::mulB for every multiplier up to 8"
+statement = "The q4 group sum is defined in LexLean, not Rust: output k of Engine.Stage.Q4Sum::q4SumRun is the 32-term sum of each signed 4-bit weight code less 8 times the signed 16-bit activation code, written as a two's complement word; Lean proves, for every input, that the word plus the negative terms equals the positive terms plus 2^32 when the sum is negative, that the word is below 2^31 exactly when the sum is not negative, and that each side is at most 2^24, over the shipped stage, and that its one product, the native multiply, equals Engine.Word::mulB for every multiplier up to 8"
 
 [[id]]
 id = "KN-58"
 level = "build"
 suite = "kernel"
-statement = "The product of a group sum and its IEEE half scale is defined in LexLean, not Rust: Engine.Stage.HalfScale::run writes, per group, a sign word, the product of the sum's magnitude and the half's significand as two little-endian limbs, and the offset max(exponent, 1) - 1 at which that product stands in units of 2^-24, multiplying by Engine.Word::mulB; Lean proves, for every input, that the product is below 2^35 and its high limb below 8 whenever the sum's magnitude is at most 2^24, that the offset is at most 30, that the product shifted by its offset is below 2^64, and that a zero product is never negative"
+statement = "The product of a group sum and its IEEE half scale is defined in LexLean, not Rust: Engine.Stage.HalfScale::halfScaleRun writes, per group, a sign word, the product of the sum's magnitude and the half's significand as two little-endian limbs, and the offset max(exponent, 1) - 1 at which that product stands in units of 2^-24, multiplying by Engine.Word::mulB; Lean proves, for every input, that the product is below 2^35 and its high limb below 8 whenever the sum's magnitude is at most 2^24, that the offset is at most 30, that the product shifted by its offset is below 2^64, and that a zero product is never negative"
 
 [[id]]
 id = "KN-59"
 level = "build"
 suite = "kernel"
-statement = "The row register is defined in LexLean, not Rust: Engine.Stage.RowSum::run places each group's product from KN-58 at bit offset + 168 - e, where e is the group's signed activation power, in a 384-bit two's complement register of twelve words whose bit 0 weighs 2^-192, adding it or, for a negative group, its complement plus one, column by column with one carry; Lean proves, for every input, that each row's twelve output words have the value Engine.Stage.Accumulate::rowTotal, the sum of the row's signed terms modulo 2^384, that run emits exactly those words row after row, that each column sum over n groups is at most n(2^32 - 1), and that adding a term, or its complement with carry one, into a register of words gives the register plus the term, or plus 2^384 minus it"
+statement = "The row register is defined in LexLean, not Rust: Engine.Stage.RowSum::rowSumRun places each group's product from KN-58 at bit offset + 168 - e, where e is the group's signed activation power, in a 384-bit two's complement register of twelve words whose bit 0 weighs 2^-192, adding it or, for a negative group, its complement plus one, column by column with one carry; Lean proves, for every input, that each row's twelve output words have the value Engine.Stage.Accumulate::rowTotal, the sum of the row's signed terms modulo 2^384, that run emits exactly those words row after row, that each column sum over n groups is at most n(2^32 - 1), and that adding a term, or its complement with carry one, into a register of words gives the register plus the term, or plus 2^384 minus it"
 
 [[id]]
 id = "KN-49"
@@ -921,7 +921,7 @@ statement = "Before the page instantiates engine.wasm it computes the bytes BLAK
 id = "KN-81"
 level = "build"
 suite = "kernel"
-statement = "Softmax over a row of scores is defined in LexLean, not Rust: Engine.Stage.Softmax::run reads each score as a signed 64-bit value in two little-endian words, weights it by exp2Neg (KN-56) of the largest score less its own, and writes each weight times 2^30 over the exact sum of the weights, rounded half to even; Lean proves, for every row, that no score is above the largest, that each weight is exp2Neg's, and that a non-empty row's sum is at least 2^30, and evaluates the stage equal to crates/exact's softmax_exp2 on nine rows, which the kernel test replays against the Rust"
+statement = "Softmax over a row of scores is defined in LexLean, not Rust: Engine.Stage.Softmax::softmaxRun reads each score as a signed 64-bit value in two little-endian words, weights it by exp2Neg (KN-56) of the largest score less its own, and writes each weight times 2^30 over the exact sum of the weights, rounded half to even; Lean proves, for every row, that no score is above the largest, that each weight is exp2Neg's, and that a non-empty row's sum is at least 2^30, and evaluates the stage equal to crates/exact's softmax_exp2 on nine rows, which the kernel test replays against the Rust"
 
 [[id]]
 id = "KN-82"
@@ -963,13 +963,13 @@ statement = "The integer engine computes no output head for a prompt id whose lo
 id = "KN-62"
 level = "build"
 suite = "kernel"
-statement = "One attention head is defined in LexLean, not Rust: Engine.Stage.Attention::attend sums each cached key's binary32 products with the query exactly and rounds once by Engine.Stage.Binary32::round, takes each score's softmax exponent, runs KN-81's softmax, and sums the weights times each cached value exactly and rounds once, reading grouped-query key and value heads; Lean proves every score and output is a word and a head gives head_dim words, and evaluates heads and roundings that the kernel test replays through cpu-decode's attend_head and crates/exact's round_to_binary32"
+statement = "One attention head is defined in LexLean, not Rust: Engine.Stage.Attention::attend sums each cached key's binary32 products with the query exactly and rounds once by Engine.Stage.Binary32::binary32Round, takes each score's softmax exponent, runs KN-81's softmax, and sums the weights times each cached value exactly and rounds once, reading grouped-query key and value heads; Lean proves every score and output is a word and a head gives head_dim words, and evaluates heads and roundings that the kernel test replays through cpu-decode's attend_head and crates/exact's round_to_binary32"
 
 [[id]]
 id = "KN-63"
 level = "build"
 suite = "kernel"
-statement = "A row's register is rounded to binary32 in LexLean, not Rust: Engine.Stage.RowFinish::run reads each row's twelve words from KN-59 as a 384-bit two's-complement value whose bit 0 weighs 2^-192 and rounds it once by Engine.Stage.Binary32::round, ties to even; Lean proves every output is a word and run gives one word a row, and evaluates rows that the kernel test replays through crates/exact's round_to_binary32"
+statement = "A row's register is rounded to binary32 in LexLean, not Rust: Engine.Stage.RowFinish::rowFinishRun reads each row's twelve words from KN-59 as a 384-bit two's-complement value whose bit 0 weighs 2^-192 and rounds it once by Engine.Stage.Binary32::binary32Round, ties to even; Lean proves every output is a word and run gives one word a row, and evaluates rows that the kernel test replays through crates/exact's round_to_binary32"
 
 [[id]]
 id = "EN-92"
@@ -999,7 +999,7 @@ statement = "The rotary frequencies are defined in LexLean, not Rust: Engine.Sta
 id = "KN-85"
 level = "build"
 suite = "kernel"
-statement = "RMS norm is defined in LexLean, not Rust: Engine.Stage.RmsNorm::run reads values and weights as signed 64-bit integers in units of 2^-16, takes r, the largest integer with count r^2 at most (the sum of squares plus count epsilon) 2^32, by the digit-by-digit integer root (KN-43), and writes each value times its weight times 2^16 over r, rounded half to even (KN-44), refusing a row whose root is 0; Lean proves run gives two words a value, and evaluates roots and rows that the kernel test replays through crates/exact's integer_root and rms_norm"
+statement = "RMS norm is defined in LexLean, not Rust: Engine.Stage.RmsNorm::rmsNormRun reads values and weights as signed 64-bit integers in units of 2^-16, takes r, the largest integer with count r^2 at most (the sum of squares plus count epsilon) 2^32, by the digit-by-digit integer root (KN-43), and writes each value times its weight times 2^16 over r, rounded half to even (KN-44), refusing a row whose root is 0; Lean proves run gives two words a value, and evaluates roots and rows that the kernel test replays through crates/exact's integer_root and rms_norm"
 
 [[id]]
 id = "KN-61"
@@ -1011,7 +1011,7 @@ statement = "Requantising inputs to sixteen bits is defined in LexLean, not Rust
 id = "KN-83"
 level = "build"
 suite = "kernel"
-statement = "SiLU is defined in LexLean, not Rust: Engine.Stage.Silu::run reads each value as a signed 64-bit integer in units of 2^-16 in two little-endian words, takes its exponent |x| log2(e) in units of 2^-8 rounded half to even, its weight by exp2Neg (KN-56), and writes x 2^30 / (2^30 + w), or x w / (2^30 + w) below zero, rounded half to even; Lean proves run gives two words a value, and evaluates rows that the kernel test replays through crates/exact's silu"
+statement = "SiLU is defined in LexLean, not Rust: Engine.Stage.Silu::siluRun reads each value as a signed 64-bit integer in units of 2^-16 in two little-endian words, takes its exponent |x| log2(e) in units of 2^-8 rounded half to even, its weight by exp2Neg (KN-56), and writes x 2^30 / (2^30 + w), or x w / (2^30 + w) below zero, rounded half to even; Lean proves run gives two words a value, and evaluates rows that the kernel test replays through crates/exact's silu"
 
 [[id]]
 id = "GP-56"
@@ -1101,7 +1101,7 @@ statement = "The logits head is defined in LexLean, not Rust: Engine.Stage.Head:
 id = "KN-90"
 level = "build"
 suite = "kernel"
-statement = "The feed-forward's fixed-point entry and gated product are defined in LexLean, not Rust: Engine.Stage.Gated::entry puts a binary32 gate value on units of 2^-16, rounded half to even, as cpu-decode's shift_even, and gatedWord multiplies its SiLU (KN-83) by the up value exactly and rounds once by KN-62's Binary32::round, as cpu-decode's round_exact step; Lean proves every product is a word and one output a pair, and evaluates entries and products that the kernel test replays through cpu-decode's arithmetic on crates/exact's silu and round_exact"
+statement = "The feed-forward's fixed-point entry and gated product are defined in LexLean, not Rust: Engine.Stage.Gated::gatedEntry puts a binary32 gate value on units of 2^-16, rounded half to even, as cpu-decode's shift_even, and gatedWord multiplies its SiLU (KN-83) by the up value exactly and rounds once by KN-62's Binary32::round, as cpu-decode's round_exact step; Lean proves every product is a word and one output a pair, and evaluates entries and products that the kernel test replays through cpu-decode's arithmetic on crates/exact's silu and round_exact"
 
 [[id]]
 id = "EN-113"
@@ -1131,7 +1131,7 @@ statement = "Rotating a head's pairs is defined in LexLean, not Rust: Engine.Sta
 id = "KN-93"
 level = "build"
 suite = "kernel"
-statement = "A q4 product is defined in LexLean, not Rust: Engine.Stage.Q4Product::product puts the input on KN-61's sixteen-bit codes and group powers, multiplies each code by its four-bit weight less the block's zero point (eight, or packed) and by the block's f16 or binary32 scale, exactly, each group at its own power, and rounds each row once by KN-62's Binary32::round, as cpu-decode's products through crates/exact's q4_product_with; Lean proves every row is a word and the product gives one output a row, and evaluates products that the kernel test replays through q4_product_with"
+statement = "A q4 product is defined in LexLean, not Rust: Engine.Stage.Q4Product::q4ProductProduct puts the input on KN-61's sixteen-bit codes and group powers, multiplies each code by its four-bit weight less the block's zero point (eight, or packed) and by the block's f16 or binary32 scale, exactly, each group at its own power, and rounds each row once by KN-62's Binary32::round, as cpu-decode's products through crates/exact's q4_product_with; Lean proves every row is a word and the product gives one output a row, and evaluates products that the kernel test replays through q4_product_with"
 
 [[id]]
 id = "KN-96"
@@ -1150,7 +1150,7 @@ statement = "The decode step is defined in LexLean over the stages, not Rust: En
 id = "KN-98"
 level = "build"
 suite = "kernel"
-statement = "A prompt streams into the decode step in chunks of any size: Lean proves, for every model, every state and every split of the tokens, that Engine.Stage.Decode::feed of one chunk then the next gives the state feed of the two joined gives, every layer's keys and values, the last row and the position the same (feed_cut), by induction and never at a fixture"
+statement = "A prompt streams into the decode step in chunks of any size: Lean proves, for every model, every state and every split of the tokens, that Engine.Stage.Decode::decodeFeed of one chunk then the next gives the state feed of the two joined gives, every layer's keys and values, the last row and the position the same (feed_cut), by induction and never at a fixture"
 
 [[id]]
 id = "KN-99"

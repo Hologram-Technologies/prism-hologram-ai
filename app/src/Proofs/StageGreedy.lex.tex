@@ -7,7 +7,7 @@
 theorem{
   name: key_of_pick,
   parameters: [logits : (List Nat), flag : Nat, chosen : Nat, other : Nat],
-  statement: ((Engine.Stage.Greedy::keyAt logits (Engine.Stage.Greedy::pick flag chosen other)) = (Engine.Stage.Greedy::pick flag (Engine.Stage.Greedy::keyAt logits chosen) (Engine.Stage.Greedy::keyAt logits other))),
+  statement: ((Engine.Stage.Greedy::greedyKeyAt logits (Engine.Stage.Greedy::pick flag chosen other)) = (Engine.Stage.Greedy::pick flag (Engine.Stage.Greedy::greedyKeyAt logits chosen) (Engine.Stage.Greedy::greedyKeyAt logits other))),
   proof: induction{
     branches: [
       {proof: simplify{definitions: [Engine.Stage.Greedy::pick]}, binders: [], constructor: zero},
@@ -26,14 +26,14 @@ theorem{
 theorem{
   name: pick_is_max,
   parameters: [flag : Nat, kept : Nat, next : Nat],
-  statement: (((Engine.Stage.Greedy::below kept next) = flag) -> ((Engine.Stage.Greedy::pick flag next kept) = (Engine.Stage.Greedy::maxOf kept next))),
+  statement: (((Engine.Stage.Greedy::below kept next) = flag) -> ((Engine.Stage.Greedy::pick flag next kept) = (Engine.Stage.Greedy::greedyMaxOf kept next))),
   proof: induction{
     branches: [
       {
         proof: linear_arithmetic{
           definitions: [
             Engine.Stage.Greedy::below,
-            Engine.Stage.Greedy::maxOf,
+            Engine.Stage.Greedy::greedyMaxOf,
             Engine.Stage.Greedy::pick
           ]
         },
@@ -44,7 +44,7 @@ theorem{
         proof: linear_arithmetic{
           definitions: [
             Engine.Stage.Greedy::below,
-            Engine.Stage.Greedy::maxOf,
+            Engine.Stage.Greedy::greedyMaxOf,
             Engine.Stage.Greedy::pick
           ]
         },
@@ -84,7 +84,7 @@ theorem{
 theorem{
   name: greedy_key_is_max,
   parameters: [logits : (List Nat), last : Nat],
-  statement: ((Engine.Stage.Greedy::keyAt logits (Engine.Stage.Greedy::bestIn logits last)) = (Engine.Stage.Greedy::maxKey logits last)),
+  statement: ((Engine.Stage.Greedy::greedyKeyAt logits (Engine.Stage.Greedy::bestIn logits last)) = (Engine.Stage.Greedy::maxKey logits last)),
   proof: induction{
     branches: [
       {
@@ -129,8 +129,8 @@ theorem{
         proof: linear_arithmetic{
           definitions: [
             Engine.Stage.Greedy::exceed,
-            Engine.Stage.Greedy::maxKey,
-            Engine.Stage.Greedy::maxOf
+            Engine.Stage.Greedy::greedyMaxOf,
+            Engine.Stage.Greedy::maxKey
           ]
         },
         binders: [rest, hypothesis],
@@ -154,7 +154,7 @@ theorem{
 theorem{
   name: none_above_greedy,
   parameters: [logits : (List Nat), last : Nat],
-  statement: ((Engine.Stage.Greedy::exceed logits last (Engine.Stage.Greedy::keyAt logits (Engine.Stage.Greedy::bestIn logits last))) = 0),
+  statement: ((Engine.Stage.Greedy::exceed logits last (Engine.Stage.Greedy::greedyKeyAt logits (Engine.Stage.Greedy::bestIn logits last))) = 0),
   proof: simplify{definitions: [exceed_zero_decides, greedy_key_is_max, max_key_at_most_itself]},
   axioms: [Classical.choice, Quot.sound, propext]
 }

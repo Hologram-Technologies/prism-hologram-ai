@@ -7,10 +7,12 @@
 \title{Natural numbers}
 \begin{semanticmodule}
 definition{
-  name: twoTo,
+  name: ropeFrequencyTwoTo,
   parameters: [n : Nat],
   result: Nat,
-  body: (match n | Nat.zero => 1 | Nat.succ less => (prim multiply 2 (twoTo less) : Nat)),
+  body: (match n
+    | Nat.zero => 1
+    | Nat.succ less => (prim multiply 2 (ropeFrequencyTwoTo less) : Nat)),
   recursive_argument: n
 }
 
@@ -40,7 +42,7 @@ definition{
   result: Nat,
   body: (match k
     | Nat.zero => result
-    | Nat.succ b => (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below 9223372036854775807 (prim quotient (prim multiply m m : Nat) 4611686018427387904 0 : Nat)) (logBits (prim quotient (prim quotient (prim multiply m m : Nat) 4611686018427387904 0 : Nat) 2 0 : Nat) (result + (twoTo b)) b) (logBits (prim quotient (prim multiply m m : Nat) 4611686018427387904 0 : Nat) result b))),
+    | Nat.succ b => (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below 9223372036854775807 (prim quotient (prim multiply m m : Nat) 4611686018427387904 0 : Nat)) (logBits (prim quotient (prim quotient (prim multiply m m : Nat) 4611686018427387904 0 : Nat) 2 0 : Nat) (result + (ropeFrequencyTwoTo b)) b) (logBits (prim quotient (prim multiply m m : Nat) 4611686018427387904 0 : Nat) result b))),
   recursive_argument: k
 }
 
@@ -62,7 +64,7 @@ definition{
 }
 
 definition{
-  name: integerRoot,
+  name: ropeFrequencyIntegerRoot,
   parameters: [v : Nat],
   result: Nat,
   body: (rootLoop v 0 85070591730234615865843651857942052864 64)
@@ -74,7 +76,7 @@ definition{
   result: Nat,
   body: (match k
     | Nat.zero => product
-    | Nat.succ b => (Engine.Stage.Greedy::pick (prim remainder (prim quotient fraction (twoTo b) 0 : Nat) 2 0 : Nat) (powBits (integerRoot (prim multiply power 4611686018427387904 : Nat)) (prim quotient (prim multiply product (integerRoot (prim multiply power 4611686018427387904 : Nat)) : Nat) 4611686018427387904 0 : Nat) fraction b) (powBits (integerRoot (prim multiply power 4611686018427387904 : Nat)) product fraction b))),
+    | Nat.succ b => (Engine.Stage.Greedy::pick (prim remainder (prim quotient fraction (ropeFrequencyTwoTo b) 0 : Nat) 2 0 : Nat) (powBits (ropeFrequencyIntegerRoot (prim multiply power 4611686018427387904 : Nat)) (prim quotient (prim multiply product (ropeFrequencyIntegerRoot (prim multiply power 4611686018427387904 : Nat)) : Nat) 4611686018427387904 0 : Nat) fraction b) (powBits (ropeFrequencyIntegerRoot (prim multiply power 4611686018427387904 : Nat)) product fraction b))),
   recursive_argument: k
 }
 
@@ -82,7 +84,7 @@ definition{
   name: pow2Fixed,
   parameters: [e : Nat],
   result: Nat,
-  body: (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below 61 (prim quotient e 4611686018427387904 0 : Nat)) (prim multiply (powBits 9223372036854775808 4611686018427387904 (prim remainder e 4611686018427387904 0 : Nat) 62) (twoTo (prim subtract (prim quotient e 4611686018427387904 0 : Nat) 62 : Nat)) : Nat) (prim quotient (powBits 9223372036854775808 4611686018427387904 (prim remainder e 4611686018427387904 0 : Nat) 62) (twoTo (prim subtract 62 (prim quotient e 4611686018427387904 0 : Nat) : Nat)) 0 : Nat))
+  body: (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below 61 (prim quotient e 4611686018427387904 0 : Nat)) (prim multiply (powBits 9223372036854775808 4611686018427387904 (prim remainder e 4611686018427387904 0 : Nat) 62) (ropeFrequencyTwoTo (prim subtract (prim quotient e 4611686018427387904 0 : Nat) 62 : Nat)) : Nat) (prim quotient (powBits 9223372036854775808 4611686018427387904 (prim remainder e 4611686018427387904 0 : Nat) 62) (ropeFrequencyTwoTo (prim subtract 62 (prim quotient e 4611686018427387904 0 : Nat) : Nat)) 0 : Nat))
 }
 
 definition{

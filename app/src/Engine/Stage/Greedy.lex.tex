@@ -35,22 +35,22 @@ definition{
 }
 
 definition{
-  name: size,
+  name: greedySize,
   parameters: [values : (List Nat)],
   result: Nat,
-  body: (match values | List.nil => 0 | List.cons head tail => ((size tail) + 1)),
+  body: (match values | List.nil => 0 | List.cons head tail => ((greedySize tail) + 1)),
   recursive_argument: values
 }
 
 definition{
-  name: keyAt,
+  name: greedyKeyAt,
   parameters: [logits : (List Nat), index : Nat],
   result: Nat,
   body: (key (nth logits index))
 }
 
 definition{
-  name: maxOf,
+  name: greedyMaxOf,
   parameters: [kept : Nat, next : Nat],
   result: Nat,
   body: (kept + (prim subtract next kept : Nat))
@@ -62,7 +62,7 @@ definition{
   result: Nat,
   body: (match last
     | Nat.zero => 0
-    | Nat.succ rest => (pick (below (keyAt logits (bestIn logits rest)) (keyAt logits (rest + 1))) (rest + 1) (bestIn logits rest))),
+    | Nat.succ rest => (pick (below (greedyKeyAt logits (bestIn logits rest)) (greedyKeyAt logits (rest + 1))) (rest + 1) (bestIn logits rest))),
   recursive_argument: last
 }
 
@@ -71,8 +71,8 @@ definition{
   parameters: [logits : (List Nat), last : Nat],
   result: Nat,
   body: (match last
-    | Nat.zero => (keyAt logits 0)
-    | Nat.succ rest => (maxOf (maxKey logits rest) (keyAt logits (rest + 1)))),
+    | Nat.zero => (greedyKeyAt logits 0)
+    | Nat.succ rest => (greedyMaxOf (maxKey logits rest) (greedyKeyAt logits (rest + 1)))),
   recursive_argument: last
 }
 
@@ -81,8 +81,8 @@ definition{
   parameters: [logits : (List Nat), last : Nat, bound : Nat],
   result: Nat,
   body: (match last
-    | Nat.zero => (prim subtract (keyAt logits 0) bound : Nat)
-    | Nat.succ rest => ((prim subtract (keyAt logits (rest + 1)) bound : Nat) + (exceed logits rest bound))),
+    | Nat.zero => (prim subtract (greedyKeyAt logits 0) bound : Nat)
+    | Nat.succ rest => ((prim subtract (greedyKeyAt logits (rest + 1)) bound : Nat) + (exceed logits rest bound))),
   recursive_argument: last
 }
 
@@ -90,7 +90,7 @@ definition{
   name: greedy,
   parameters: [logits : (List Nat)],
   result: Nat,
-  body: (bestIn logits (prim subtract (size logits) 1 : Nat))
+  body: (bestIn logits (prim subtract (greedySize logits) 1 : Nat))
 }
 \end{semanticmodule}
 \end{lexlean}

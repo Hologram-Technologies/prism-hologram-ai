@@ -6,15 +6,15 @@
 \title{Natural numbers}
 \begin{semanticmodule}
 definition{
-  name: powTwo,
+  name: binary32PowTwo,
   parameters: [n : Nat],
   result: Nat,
-  body: (match n | Nat.zero => 1 | Nat.succ rest => (prim multiply 2 (powTwo rest) : Nat)),
+  body: (match n | Nat.zero => 1 | Nat.succ rest => (prim multiply 2 (binary32PowTwo rest) : Nat)),
   recursive_argument: n
 }
 
 definition{
-  name: minOf,
+  name: binary32MinOf,
   parameters: [kept : Nat, next : Nat],
   result: Nat,
   body: (prim subtract kept (prim subtract kept next : Nat) : Nat)
@@ -41,18 +41,18 @@ definition{
   name: significand,
   parameters: [n : Nat, k : Nat, fuel : Nat],
   result: Nat,
-  body: (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below 148 ((field n k fuel) + k)) (Engine.Stage.Softmax::divideEven n (powTwo (prim subtract ((field n k fuel) + k) 149 : Nat))) (prim multiply n (powTwo (prim subtract 149 ((field n k fuel) + k) : Nat)) : Nat))
+  body: (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below 148 ((field n k fuel) + k)) (Engine.Stage.Softmax::divideEven n (binary32PowTwo (prim subtract ((field n k fuel) + k) 149 : Nat))) (prim multiply n (binary32PowTwo (prim subtract 149 ((field n k fuel) + k) : Nat)) : Nat))
 }
 
 definition{
   name: magnitudeBits,
   parameters: [n : Nat, k : Nat, fuel : Nat],
   result: Nat,
-  body: (minOf ((prim multiply (field n k fuel) 8388608 : Nat) + (significand n k fuel)) 2139095040)
+  body: (binary32MinOf ((prim multiply (field n k fuel) 8388608 : Nat) + (significand n k fuel)) 2139095040)
 }
 
 definition{
-  name: round,
+  name: binary32Round,
   parameters: [negative : Nat, n : Nat, k : Nat, fuel : Nat],
   result: Nat,
   body: (Engine.Stage.Greedy::pick n ((magnitudeBits n k fuel) + (Engine.Stage.Greedy::pick negative 2147483648 0)) 0)

@@ -25,7 +25,7 @@ theorem{
   name: residual_sum_swaps,
   parameters: [x : Nat, y : Nat],
   statement: ((x + y) = (y + x)),
-  proof: linear_arithmetic{definitions: [Engine.Stage.Residual::size]},
+  proof: linear_arithmetic{definitions: [Engine.Stage.Residual::residualSize]},
   axioms: [Quot.sound, propext]
 }
 
@@ -40,17 +40,19 @@ theorem{
 theorem{
   name: residual_count,
   parameters: [xs : (List Nat), ys : (List Nat), i : Nat, n : Nat],
-  statement: ((Engine.Stage.Greedy::size (Engine.Stage.Residual::addFrom xs ys i n)) = n),
+  statement: ((Engine.Stage.Greedy::greedySize (Engine.Stage.Residual::addFrom xs ys i n)) = n),
   proof: induction{
     branches: [
       {
-        proof: simplify{definitions: [Engine.Stage.Greedy::size, Engine.Stage.Residual::addFrom]},
+        proof: simplify{
+          definitions: [Engine.Stage.Greedy::greedySize, Engine.Stage.Residual::addFrom]
+        },
         binders: [],
         constructor: zero
       },
       {
         proof: simplify{
-          definitions: [hypothesis, Engine.Stage.Greedy::size, Engine.Stage.Residual::addFrom]
+          definitions: [hypothesis, Engine.Stage.Greedy::greedySize, Engine.Stage.Residual::addFrom]
         },
         binders: [rest, hypothesis],
         constructor: succ

@@ -11,7 +11,7 @@ definition{
   name: halfToBinary32,
   parameters: [h : Nat],
   result: Nat,
-  body: (Engine.Stage.Binary32::round (prim quotient (prim remainder h 65536 0 : Nat) 32768 0 : Nat) (prim multiply (Engine.Stage.HalfScale::mantissa h) (Engine.Stage.Attention::powTwo (prim subtract (Engine.Stage.Greedy::maxOf (Engine.Stage.HalfScale::exponent h) 1) 1 : Nat)) : Nat) 24 128)
+  body: (Engine.Stage.Binary32::binary32Round (prim quotient (prim remainder h 65536 0 : Nat) 32768 0 : Nat) (prim multiply (Engine.Stage.HalfScale::mantissa h) (Engine.Stage.Attention::attentionPowTwo (prim subtract (Engine.Stage.Greedy::greedyMaxOf (Engine.Stage.HalfScale::exponent h) 1) 1 : Nat)) : Nat) 24 128)
 }
 
 definition{

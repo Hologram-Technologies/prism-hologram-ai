@@ -21,10 +21,10 @@ definition{
 }
 
 definition{
-  name: term,
+  name: rotateTerm,
   parameters: [a : Nat, c : Nat],
   result: Nat,
-  body: (prim multiply (prim multiply (Engine.Stage.Attention::mantissaOf a) (turnSize c) : Nat) (Engine.Stage.Attention::powTwo (prim subtract (Engine.Stage.Attention::scaleOf a) 1 : Nat)) : Nat)
+  body: (prim multiply (prim multiply (Engine.Stage.Attention::mantissaOf a) (turnSize c) : Nat) (Engine.Stage.Attention::attentionPowTwo (prim subtract (Engine.Stage.Attention::scaleOf a) 1 : Nat)) : Nat)
 }
 
 definition{
@@ -38,14 +38,14 @@ definition{
   name: plus,
   parameters: [a : Nat, c : Nat, flip : Nat],
   result: Nat,
-  body: (Engine.Stage.Greedy::pick (termSign a c flip) 0 (term a c))
+  body: (Engine.Stage.Greedy::pick (termSign a c flip) 0 (rotateTerm a c))
 }
 
 definition{
   name: minus,
   parameters: [a : Nat, c : Nat, flip : Nat],
   result: Nat,
-  body: (Engine.Stage.Greedy::pick (termSign a c flip) (term a c) 0)
+  body: (Engine.Stage.Greedy::pick (termSign a c flip) (rotateTerm a c) 0)
 }
 
 definition{
@@ -56,7 +56,7 @@ definition{
 }
 
 definition{
-  name: wordAt,
+  name: rotateWordAt,
   parameters: [words : (List Nat), i : Nat],
   result: Nat,
   body: (prim remainder (Engine.Stage.Greedy::nth words i) 4294967296 0 : Nat)
@@ -73,14 +73,14 @@ definition{
   name: firstAt,
   parameters: [head : (List Nat), frequencies : (List Nat), position : Nat, half : Nat, i : Nat],
   result: Nat,
-  body: (combine (wordAt head i) (Engine.Stage.Rotary::cosineTurn (angleAt frequencies position i)) 0 (wordAt head (half + i)) (Engine.Stage.Rotary::sineTurn (angleAt frequencies position i)) 1)
+  body: (combine (rotateWordAt head i) (Engine.Stage.Rotary::cosineTurn (angleAt frequencies position i)) 0 (rotateWordAt head (half + i)) (Engine.Stage.Rotary::sineTurn (angleAt frequencies position i)) 1)
 }
 
 definition{
   name: secondAt,
   parameters: [head : (List Nat), frequencies : (List Nat), position : Nat, half : Nat, i : Nat],
   result: Nat,
-  body: (combine (wordAt head (half + i)) (Engine.Stage.Rotary::cosineTurn (angleAt frequencies position i)) 0 (wordAt head i) (Engine.Stage.Rotary::sineTurn (angleAt frequencies position i)) 0)
+  body: (combine (rotateWordAt head (half + i)) (Engine.Stage.Rotary::cosineTurn (angleAt frequencies position i)) 0 (rotateWordAt head i) (Engine.Stage.Rotary::sineTurn (angleAt frequencies position i)) 0)
 }
 
 definition{

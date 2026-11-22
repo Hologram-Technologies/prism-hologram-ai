@@ -20,17 +20,19 @@ theorem{
 theorem{
   name: norm_count,
   parameters: [normed : (List Nat), format : Nat, weights : (List Nat), i : Nat, n : Nat],
-  statement: ((Engine.Stage.Greedy::size (Engine.Stage.Norm::scaledFrom normed format weights i n)) = n),
+  statement: ((Engine.Stage.Greedy::greedySize (Engine.Stage.Norm::scaledFrom normed format weights i n)) = n),
   proof: induction{
     branches: [
       {
-        proof: simplify{definitions: [Engine.Stage.Greedy::size, Engine.Stage.Norm::scaledFrom]},
+        proof: simplify{
+          definitions: [Engine.Stage.Greedy::greedySize, Engine.Stage.Norm::scaledFrom]
+        },
         binders: [],
         constructor: zero
       },
       {
         proof: simplify{
-          definitions: [hypothesis, Engine.Stage.Greedy::size, Engine.Stage.Norm::scaledFrom]
+          definitions: [hypothesis, Engine.Stage.Greedy::greedySize, Engine.Stage.Norm::scaledFrom]
         },
         binders: [rest, hypothesis],
         constructor: succ

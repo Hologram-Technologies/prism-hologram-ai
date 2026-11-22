@@ -47,17 +47,23 @@ theorem{
     i : Nat,
     n : Nat
   ],
-  statement: ((Engine.Stage.Greedy::size (Engine.Stage.Rotate::firstsFrom head frequencies position half i n)) = n),
+  statement: ((Engine.Stage.Greedy::greedySize (Engine.Stage.Rotate::firstsFrom head frequencies position half i n)) = n),
   proof: induction{
     branches: [
       {
-        proof: simplify{definitions: [Engine.Stage.Greedy::size, Engine.Stage.Rotate::firstsFrom]},
+        proof: simplify{
+          definitions: [Engine.Stage.Greedy::greedySize, Engine.Stage.Rotate::firstsFrom]
+        },
         binders: [],
         constructor: zero
       },
       {
         proof: simplify{
-          definitions: [hypothesis, Engine.Stage.Greedy::size, Engine.Stage.Rotate::firstsFrom]
+          definitions: [
+            hypothesis,
+            Engine.Stage.Greedy::greedySize,
+            Engine.Stage.Rotate::firstsFrom
+          ]
         },
         binders: [rest, hypothesis],
         constructor: succ
@@ -79,17 +85,23 @@ theorem{
     i : Nat,
     n : Nat
   ],
-  statement: ((Engine.Stage.Greedy::size (Engine.Stage.Rotate::secondsFrom head frequencies position half i n)) = n),
+  statement: ((Engine.Stage.Greedy::greedySize (Engine.Stage.Rotate::secondsFrom head frequencies position half i n)) = n),
   proof: induction{
     branches: [
       {
-        proof: simplify{definitions: [Engine.Stage.Greedy::size, Engine.Stage.Rotate::secondsFrom]},
+        proof: simplify{
+          definitions: [Engine.Stage.Greedy::greedySize, Engine.Stage.Rotate::secondsFrom]
+        },
         binders: [],
         constructor: zero
       },
       {
         proof: simplify{
-          definitions: [hypothesis, Engine.Stage.Greedy::size, Engine.Stage.Rotate::secondsFrom]
+          definitions: [
+            hypothesis,
+            Engine.Stage.Greedy::greedySize,
+            Engine.Stage.Rotate::secondsFrom
+          ]
         },
         binders: [rest, hypothesis],
         constructor: succ

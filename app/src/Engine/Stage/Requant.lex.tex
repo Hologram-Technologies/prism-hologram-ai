@@ -6,7 +6,7 @@
 \title{Natural numbers}
 \begin{semanticmodule}
 definition{
-  name: word,
+  name: requantWord,
   parameters: [x : Nat],
   result: Nat,
   body: (prim remainder x 4294967296 0 : Nat)
@@ -16,7 +16,7 @@ definition{
   name: inputAt,
   parameters: [inputs : (List Nat), g : Nat, i : Nat],
   result: Nat,
-  body: (word (Engine.Stage.Greedy::nth inputs ((prim multiply 32 g : Nat) + i)))
+  body: (requantWord (Engine.Stage.Greedy::nth inputs ((prim multiply 32 g : Nat) + i)))
 }
 
 definition{
@@ -41,28 +41,28 @@ definition{
 }
 
 definition{
-  name: maxOf,
+  name: requantMaxOf,
   parameters: [kept : Nat, next : Nat],
   result: Nat,
   body: (kept + (prim subtract next kept : Nat))
 }
 
 definition{
-  name: minOf,
+  name: requantMinOf,
   parameters: [kept : Nat, next : Nat],
   result: Nat,
   body: (prim subtract kept (prim subtract kept next : Nat) : Nat)
 }
 
 definition{
-  name: equal,
+  name: requantEqual,
   parameters: [a : Nat, b : Nat],
   result: Nat,
   body: (prim subtract 1 ((Engine.Stage.Greedy::below a b) + (Engine.Stage.Greedy::below b a)) : Nat)
 }
 
 definition{
-  name: pow2,
+  name: requantPow2,
   parameters: [k : Nat],
   result: Nat,
   body: (Engine.Stage.HalfScale::shiftSteps 1 k 31)
@@ -74,7 +74,7 @@ definition{
   result: Nat,
   body: (match remaining
     | Nat.zero => 0
-    | Nat.succ rest => (maxOf (absBits (inputAt inputs g i)) (bestFrom inputs g (i + 1) rest))),
+    | Nat.succ rest => (requantMaxOf (absBits (inputAt inputs g i)) (bestFrom inputs g (i + 1) rest))),
   recursive_argument: remaining
 }
 
@@ -91,11 +91,11 @@ definition{
   result: Nat,
   body: (match remaining
     | Nat.zero => 0
-    | Nat.succ rest => ((Engine.Stage.Greedy::below (prim subtract (pow2 j) 1 : Nat) m) + (bitsFrom m (j + 1) rest))),
+    | Nat.succ rest => ((Engine.Stage.Greedy::below (prim subtract (requantPow2 j) 1 : Nat) m) + (bitsFrom m (j + 1) rest))),
   recursive_argument: remaining
 }
 
-definition{name: expOf, parameters: [top : Nat], result: Nat, body: (maxOf (expField top) 1)}
+definition{name: expOf, parameters: [top : Nat], result: Nat, body: (requantMaxOf (expField top) 1)}
 
 definition{name: bitsOf, parameters: [top : Nat], result: Nat, body: (bitsFrom (mantOf top) 0 24)}
 
@@ -103,7 +103,7 @@ definition{
   name: past,
   parameters: [top : Nat],
   result: Nat,
-  body: (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below 15 (bitsOf top)) (Engine.Stage.Greedy::below (prim multiply 32767 (pow2 (prim subtract (bitsOf top) 15 : Nat)) : Nat) (mantOf top)) 0)
+  body: (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below 15 (bitsOf top)) (Engine.Stage.Greedy::below (prim multiply 32767 (requantPow2 (prim subtract (bitsOf top) 15 : Nat)) : Nat) (mantOf top)) 0)
 }
 
 definition{
@@ -117,21 +117,21 @@ definition{
   name: rightCode,
   parameters: [mg : Nat, r : Nat],
   result: Nat,
-  body: (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below 24 r) 0 ((prim quotient mg (pow2 r) 0 : Nat) + (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below (pow2 (prim subtract r 1 : Nat)) (prim remainder mg (pow2 r) 0 : Nat)) 1 (Engine.Stage.Greedy::pick (equal (prim remainder mg (pow2 r) 0 : Nat) (pow2 (prim subtract r 1 : Nat))) (prim remainder (prim quotient mg (pow2 r) 0 : Nat) 2 0 : Nat) 0))))
+  body: (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below 24 r) 0 ((prim quotient mg (requantPow2 r) 0 : Nat) + (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below (requantPow2 (prim subtract r 1 : Nat)) (prim remainder mg (requantPow2 r) 0 : Nat)) 1 (Engine.Stage.Greedy::pick (requantEqual (prim remainder mg (requantPow2 r) 0 : Nat) (requantPow2 (prim subtract r 1 : Nat))) (prim remainder (prim quotient mg (requantPow2 r) 0 : Nat) 2 0 : Nat) 0))))
 }
 
 definition{
-  name: magnitude,
+  name: requantMagnitude,
   parameters: [a : Nat, top : Nat, k : Nat],
   result: Nat,
-  body: (minOf (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below ((expOf a) + k) ((expOf top) + 16)) (rightCode (mantOf a) (prim subtract ((expOf top) + 16) ((expOf a) + k) : Nat)) (word (Engine.Stage.HalfScale::shiftSteps (mantOf a) (prim subtract ((expOf a) + k) ((expOf top) + 16) : Nat) 31))) 32767)
+  body: (requantMinOf (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below ((expOf a) + k) ((expOf top) + 16)) (rightCode (mantOf a) (prim subtract ((expOf top) + 16) ((expOf a) + k) : Nat)) (requantWord (Engine.Stage.HalfScale::shiftSteps (mantOf a) (prim subtract ((expOf a) + k) ((expOf top) + 16) : Nat) 31))) 32767)
 }
 
 definition{
   name: code,
   parameters: [x : Nat, top : Nat, k : Nat],
   result: Nat,
-  body: (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below 2147483647 x) (word (prim subtract 4294967296 (magnitude (absBits x) top k) : Nat)) (magnitude (absBits x) top k))
+  body: (Engine.Stage.Greedy::pick (Engine.Stage.Greedy::below 2147483647 x) (requantWord (prim subtract 4294967296 (requantMagnitude (absBits x) top k) : Nat)) (requantMagnitude (absBits x) top k))
 }
 
 definition{
@@ -140,7 +140,7 @@ definition{
   result: (List Nat),
   body: (match remaining
     | Nat.zero => (nil Nat)
-    | Nat.succ rest => (cons (code (inputAt inputs g i) top k) (match (equal i 31)
+    | Nat.succ rest => (cons (code (inputAt inputs g i) top k) (match (requantEqual i 31)
       | Nat.zero => (codesFrom inputs g (i + 1) top k rest)
       | Nat.succ last => (codesFrom inputs (g + 1) 0 (best inputs (g + 1)) (shiftOf (best inputs (g + 1))) rest)))),
   recursive_argument: remaining
@@ -157,7 +157,7 @@ definition{
   name: power,
   parameters: [top : Nat],
   result: Nat,
-  body: (Engine.Stage.Greedy::pick top (word (((shiftOf top) + 134) + (prim subtract 4294967296 (expOf top) : Nat))) 0)
+  body: (Engine.Stage.Greedy::pick top (requantWord (((shiftOf top) + 134) + (prim subtract 4294967296 (expOf top) : Nat))) 0)
 }
 
 definition{

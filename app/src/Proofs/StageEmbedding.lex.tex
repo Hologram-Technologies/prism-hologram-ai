@@ -22,19 +22,23 @@ theorem{
 theorem{
   name: embedding_half_count,
   parameters: [table : (List Nat), base : Nat, k : Nat, n : Nat],
-  statement: ((Engine.Stage.Greedy::size (Engine.Stage.Embedding::halfRowFrom table base k n)) = n),
+  statement: ((Engine.Stage.Greedy::greedySize (Engine.Stage.Embedding::halfRowFrom table base k n)) = n),
   proof: induction{
     branches: [
       {
         proof: simplify{
-          definitions: [Engine.Stage.Embedding::halfRowFrom, Engine.Stage.Greedy::size]
+          definitions: [Engine.Stage.Embedding::halfRowFrom, Engine.Stage.Greedy::greedySize]
         },
         binders: [],
         constructor: zero
       },
       {
         proof: simplify{
-          definitions: [hypothesis, Engine.Stage.Embedding::halfRowFrom, Engine.Stage.Greedy::size]
+          definitions: [
+            hypothesis,
+            Engine.Stage.Embedding::halfRowFrom,
+            Engine.Stage.Greedy::greedySize
+          ]
         },
         binders: [rest, hypothesis],
         constructor: succ
@@ -49,19 +53,23 @@ theorem{
 theorem{
   name: embedding_brain_count,
   parameters: [table : (List Nat), base : Nat, k : Nat, n : Nat],
-  statement: ((Engine.Stage.Greedy::size (Engine.Stage.Embedding::brainRowFrom table base k n)) = n),
+  statement: ((Engine.Stage.Greedy::greedySize (Engine.Stage.Embedding::brainRowFrom table base k n)) = n),
   proof: induction{
     branches: [
       {
         proof: simplify{
-          definitions: [Engine.Stage.Embedding::brainRowFrom, Engine.Stage.Greedy::size]
+          definitions: [Engine.Stage.Embedding::brainRowFrom, Engine.Stage.Greedy::greedySize]
         },
         binders: [],
         constructor: zero
       },
       {
         proof: simplify{
-          definitions: [hypothesis, Engine.Stage.Embedding::brainRowFrom, Engine.Stage.Greedy::size]
+          definitions: [
+            hypothesis,
+            Engine.Stage.Embedding::brainRowFrom,
+            Engine.Stage.Greedy::greedySize
+          ]
         },
         binders: [rest, hypothesis],
         constructor: succ
@@ -76,12 +84,12 @@ theorem{
 theorem{
   name: embedding_single_count,
   parameters: [table : (List Nat), base : Nat, k : Nat, n : Nat],
-  statement: ((Engine.Stage.Greedy::size (Engine.Stage.Embedding::singleRowFrom table base k n)) = n),
+  statement: ((Engine.Stage.Greedy::greedySize (Engine.Stage.Embedding::singleRowFrom table base k n)) = n),
   proof: induction{
     branches: [
       {
         proof: simplify{
-          definitions: [Engine.Stage.Embedding::singleRowFrom, Engine.Stage.Greedy::size]
+          definitions: [Engine.Stage.Embedding::singleRowFrom, Engine.Stage.Greedy::greedySize]
         },
         binders: [],
         constructor: zero
@@ -91,7 +99,7 @@ theorem{
           definitions: [
             hypothesis,
             Engine.Stage.Embedding::singleRowFrom,
-            Engine.Stage.Greedy::size
+            Engine.Stage.Greedy::greedySize
           ]
         },
         binders: [rest, hypothesis],

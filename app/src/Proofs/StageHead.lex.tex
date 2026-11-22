@@ -18,11 +18,11 @@ theorem{
     columns : Nat,
     n : Nat
   ],
-  statement: ((Engine.Stage.Head::logitAt codes powers format table columns n) <= 4286578688),
+  statement: ((Engine.Stage.Head::headLogitAt codes powers format table columns n) <= 4286578688),
   proof: simplify{
     definitions: [
       Engine.Stage.Attention::signedRound,
-      Engine.Stage.Head::logitAt,
+      Engine.Stage.Head::headLogitAt,
       Proofs.StageBinary32::binary32_round_is_word
     ]
   },
@@ -40,17 +40,19 @@ theorem{
     n : Nat,
     k : Nat
   ],
-  statement: ((Engine.Stage.Greedy::size (Engine.Stage.Head::logitsFrom codes powers format table columns n k)) = k),
+  statement: ((Engine.Stage.Greedy::greedySize (Engine.Stage.Head::logitsFrom codes powers format table columns n k)) = k),
   proof: induction{
     branches: [
       {
-        proof: simplify{definitions: [Engine.Stage.Greedy::size, Engine.Stage.Head::logitsFrom]},
+        proof: simplify{
+          definitions: [Engine.Stage.Greedy::greedySize, Engine.Stage.Head::logitsFrom]
+        },
         binders: [],
         constructor: zero
       },
       {
         proof: simplify{
-          definitions: [hypothesis, Engine.Stage.Greedy::size, Engine.Stage.Head::logitsFrom]
+          definitions: [hypothesis, Engine.Stage.Greedy::greedySize, Engine.Stage.Head::logitsFrom]
         },
         binders: [rest, hypothesis],
         constructor: succ
