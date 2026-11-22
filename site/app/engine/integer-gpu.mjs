@@ -49,9 +49,7 @@ export async function printedKernels(dispatch) {
       out += answer;
     }
   };
-  const sums = {};
-  for (const width of PRINTED) sums[width] = await printed(1, width / 32, width);
-  return { quantise: await printed(3, 0, 0), sums, accumulate: await printed(4, 0, 0), finish: await printed(5, 0, 0) };
+  return { quantise: await printed(3, 0, 0), sums: await printed(8, 0, 0), accumulate: await printed(4, 0, 0), finish: await printed(5, 0, 0), dense: await printed(6, 0, 0) };
 }
 
 // The slices decode_slices wrote, by product number: for each, its number,
@@ -69,6 +67,10 @@ function slicesOf(bytes) {
     if (kind === 1) {
       const [rows, columns, block, scaleKind, packed, codes, scales] = [at(1), at(2), at(3), at(4), at(5), at(6), at(7)];
       Object.assign(one, { rows, columns, block, scaleKind, packed, codes: slice.subarray(36, 36 + codes), scales: slice.subarray(36 + codes, 36 + codes + scales) });
+    } else if (kind === 2) {
+      // The head: its rows of half weights, row after row.
+      const [rows, columns, length] = [at(1), at(2), at(3)];
+      Object.assign(one, { rows, columns, weights: slice.subarray(16, 16 + length) });
     }
     out.push(one);
     i += 12 + length;
@@ -77,8 +79,12 @@ function slicesOf(bytes) {
 }
 
 // Whether the printed kernels take a slice: a q4 matrix of blocks of 32, half
-// scales, no zero points, of a printed width, whole.
-export const onGpu = (s) => s.kind === 1 && s.block === 32 && s.scaleKind === 2 && s.packed === 0 && s.start === 0 && PRINTED.includes(s.columns);
+// scales, no zero points, of a printed width, whole; or the dense head, whole,
+// whose row the dense kernel walks up to DENSE_WIDTH inputs (Engine.Gpu's
+// denseAccumulate).
+export const DENSE_WIDTH = 2048;
+export const onGpu = (s) => (s.kind === 1 && s.block === 32 && s.scaleKind === 2 && s.packed === 0 && s.start === 0 && PRINTED.includes(s.columns))
+  || (s.kind === 2 && s.start === 0 && s.columns % 32 === 0 && s.columns <= DENSE_WIDTH);
 
 // Bytes as little-endian words, the last padded with zeros.
 const words = (bytes) => {
@@ -95,19 +101,14 @@ async function open({ compiled, slices, shared, rowsAt, kernels, port }) {
   device.addEventListener("uncapturederror", (event) => errors.push(String(event.error.message)));
   const control = new Int32Array(shared, 0, CONTROL / 4);
   const bytes = new Uint8Array(shared);
-  const all = slicesOf(new Uint8Array(slices));
 
   // The products the printed kernels do not take, held by an instance of the
   // engine's module.
-  const rest = all.filter((s) => !onGpu(s));
+  // A slice whose weights one binding cannot hold stays on the module too.
+  const bound = device.limits.maxStorageBufferBindingSize;
+  const fits = (s) => (s.kind === 1 ? s.codes.length : s.weights.length) <= bound;
   let cpu = null;
-  if (rest.length) {
-    cpu = moduleOf(compiled);
-    const held = new Uint8Array(rest.reduce((n, s) => n + s.record.length, 0));
-    let at = 0;
-    for (const s of rest) { held.set(s.record, at); at += s.record.length; }
-    cpu.callWith("slices_hold", held);
-  }
+  const rest = [];
 
   // Every buffer is at least one word, as WebGPU binds none smaller.
   const empty = (count) => device.createBuffer({ size: 4 * (count > 0 ? count : 1), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
@@ -150,23 +151,50 @@ async function open({ compiled, slices, shared, rowsAt, kernels, port }) {
     return inputs.get(width);
   };
   const products = new Map();
-  for (const s of all.filter(onGpu)) {
+  // Slices placed as they come (GP-71): the products the printed kernels
+  // take on WebGPU, the rest on the module, each number once. A streamed
+  // load hands a layer's seven products when that layer arrives.
+  const place = async (given) => {
+    const all = slicesOf(new Uint8Array(given)).filter((s) => !products.has(s.number) && !rest.some((r) => r.number === s.number));
+    const gpuSide = all.filter((s) => onGpu(s) && fits(s));
+    const others = all.filter((s) => !gpuSide.includes(s));
+    if (others.length) {
+      cpu ??= moduleOf(compiled);
+      rest.push(...others.map((s) => ({ number: s.number, record: s.record.slice() })));
+      const held = new Uint8Array(rest.reduce((n, s) => n + s.record.length, 0));
+      let at = 0;
+      for (const s of rest) { held.set(s.record, at); at += s.record.length; }
+      cpu.callWith("slices_hold", held);
+    }
+    await placeGpu(gpuSide);
+  };
+  const placeGpu = async (gpuSide) => { for (const s of gpuSide) {
     const units = s.columns / 32;
     const shared = await inputOf(s.columns);
-    const codes = buffer(words(s.codes)), scales = buffer(words(s.scales));
-    const sums = empty(s.rows * units), registers = empty(s.rows * 12), rows = empty(s.rows);
+    const registers = empty(s.rows * 12), rows = empty(s.rows);
     const read = device.createBuffer({ size: 4 * s.rows, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
-    const zero = empty(1);
-    products.set(s.number, {
-      rows: s.rows, columns: s.columns, shared, registers, out: rows, read,
-      steps: [
+    const finish = await step(kernels.finish, s.rows, [empty(1), empty(1), empty(1), registers, rows]);
+    let steps;
+    if (s.kind === 1) {
+      const codes = buffer(words(s.codes)), scales = buffer(words(s.scales)), sums = empty(s.rows * units);
+      steps = [
         shared.quantise,
-        await step(kernels.sums[s.columns], s.rows * units, [shared.codes, codes, zero, sums]),
+        await step(kernels.sums, s.rows * units, [shared.codes, codes, empty(1), sums, buffer(new Uint32Array([units, s.columns]))]),
         await step(kernels.accumulate, s.rows, [sums, scales, shared.powers, registers, rows, buffer(new Uint32Array([units]))]),
-        await step(kernels.finish, s.rows, [empty(1), empty(1), empty(1), registers, rows]),
-      ],
-    });
-  }
+        finish,
+      ];
+    } else {
+      // Each input's code times its half weight, placed in the row's register
+      // at its group's power: the dense kernel reads the codes themselves.
+      steps = [
+        shared.quantise,
+        await step(kernels.dense, s.rows, [shared.codes, buffer(words(s.weights)), shared.powers, registers, rows, buffer(new Uint32Array([s.columns]))]),
+        finish,
+      ];
+    }
+    products.set(s.number, { rows: s.rows, columns: s.columns, shared, registers, out: rows, read, steps });
+  } };
+  await place(slices);
 
   // One product: `number`, its input `length` bytes at CONTROL; its rows go at rowsAt.
   const answer = async (number, length) => {
@@ -204,6 +232,15 @@ async function open({ compiled, slices, shared, rowsAt, kernels, port }) {
     }
     Atomics.store(control, ANSWERED, 1);
     Atomics.notify(control, ANSWERED);
+  };
+  // More slices after it opened (GP-71): placed, then counted back.
+  self.onmessage = async ({ data }) => {
+    try {
+      await place(data.more);
+      self.postMessage({ placed: true, gpu: products.size, cpu: rest.length });
+    } catch (error) {
+      self.postMessage({ placed: false, error: String(error?.message ?? error) });
+    }
   };
   return { gpu: products.size, cpu: rest.length, adapter: adapter.info ? { vendor: adapter.info.vendor, architecture: adapter.info.architecture } : null };
 }
@@ -252,5 +289,16 @@ export async function useGpu(m, kernels, sizes) {
     return 0;
   });
   m.call("decode_helpers", 1);
-  return { ...opened, stop: () => { m.call("decode_helpers", 0); m.setProducts(null); worker.terminate(); } };
+  // A layer's seven products, or any range of numbers, once the model the
+  // module reads holds them (EN-113, GP-71).
+  let placing = Promise.resolve(opened);
+  const more = (first, count, held = 0xffffffff) => {
+    placing = placing.then(() => new Promise((done, refused) => {
+      const slices = m.call("decode_slices_of", first, count, held);
+      worker.onmessage = ({ data }) => (data.placed ? done(data) : refused(new Error(`the WebGPU worker did not take products ${first} to ${first + count - 1}: ${data.error}`)));
+      worker.postMessage({ more: slices.buffer }, [slices.buffer]);
+    }));
+    return placing;
+  };
+  return { ...opened, more, stop: () => { m.call("decode_helpers", 0); m.setProducts(null); worker.terminate(); } };
 }

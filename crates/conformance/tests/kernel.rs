@@ -4898,7 +4898,7 @@ fn kernel_kn_49() {
             (q4(0, 0, 5, 128), "invalid request"),
             (q4(0, 0, 4, 128)[..16].to_vec(), "invalid request"),
             (
-                vec![48, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                vec![48, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
                 "invalid request",
             ),
             (
@@ -5387,6 +5387,12 @@ fn kernel_kn_71() {
         "((Engine.Stage.Greedy::key (project (Engine.Step::feedPick (record Engine.Step::Pick {seen := (count + 1), best := best, bits := bits}) logits) bits)) = (Engine.Step::maxKeyFrom (Engine.Stage.Greedy::key bits) logits))",
         "Quot.sound, propext",
     );
+    assert_pinned(
+        &proofs,
+        "picked_below_seen",
+        "((project (Engine.Step::feedPick (Engine.Step::freshPick) (cons opening logits)) best) < (1 + (Engine.Stage.Greedy::size logits)))",
+        "Quot.sound, propext",
+    );
     for fixture in [
         "pick_is_greedy_ordered",
         "pick_is_greedy_first_of_ties",
@@ -5449,6 +5455,114 @@ fn kernel_kn_71() {
             (request(2, &[], state(5, 10)), "invalid request"),
         ],
     );
+}
+
+/// `KN-59`: The row register is defined in LexLean, not Rust: Engine.Stage.RowSum::run places each group's product from KN-58 at bit offset + 168 - e, where e is the group's signed activation power, in a 384-bit two's complement register of twelve words whose bit 0 weighs 2^-192, adding it or, for a negative group, its complement plus one, column by column with one carry; Lean proves, for every input, that each row's twelve output words have the value Engine.Stage.Accumulate::rowTotal, the sum of the row's signed terms modulo 2^384, that run emits exactly those words row after row, that each column sum over n groups is at most n(2^32 - 1), and that adding a term, or its complement with carry one, into a register of words gives the register plus the term, or plus 2^384 minus it
+#[test]
+fn kernel_kn_59() {
+    assert_proofs_are_gated();
+    let stage = model("app/src/Engine/Stage/RowSum.lex.tex");
+    let accumulate = model("app/src/Engine/Stage/Accumulate.lex.tex");
+    let proofs = model("app/src/Proofs/StageRowSum.lex.tex");
+    // The value both S3 and the accumulate kernel are proved to reach.
+    assert!(
+        declaration(&accumulate, "rowTotal").contains(
+            "body: (prim remainder (signedTotal entries powers units (prim multiply row units : Nat) units) 39402006196394479212279040100143613805079739270465446667948293404245721771497210611414266254884915640806627990306816 0 : Nat)"
+        ),
+        "rowTotal changed"
+    );
+    assert_pinned(
+        &proofs,
+        "row_is_signed_total",
+        "((rowValue e p u row) = (Engine.Stage.Accumulate::rowTotal e p u row))",
+        "Quot.sound, propext",
+    );
+    assert_pinned(
+        &proofs,
+        "run_row",
+        "((Engine.Stage.RowSum::runWords e p u row 0 (total0 e p u row) (n + 12)) = (cons (Engine.Stage.RowSum::word (total0 e p u row)) (cons (Engine.Stage.RowSum::word (total1 e p u row)) (cons (Engine.Stage.RowSum::word (total2 e p u row)) (cons (Engine.Stage.RowSum::word (total3 e p u row)) (cons (Engine.Stage.RowSum::word (total4 e p u row)) (cons (Engine.Stage.RowSum::word (total5 e p u row)) (cons (Engine.Stage.RowSum::word (total6 e p u row)) (cons (Engine.Stage.RowSum::word (total7 e p u row)) (cons (Engine.Stage.RowSum::word (total8 e p u row)) (cons (Engine.Stage.RowSum::word (total9 e p u row)) (cons (Engine.Stage.RowSum::word (total10 e p u row)) (cons (Engine.Stage.RowSum::word (total11 e p u row)) (Engine.Stage.RowSum::runWords e p u (row + 1) 0 (total0 e p u (row + 1)) n))))))))))))))",
+        "Quot.sound, propext",
+    );
+    assert_pinned(
+        &proofs,
+        "run_starts_at_row_zero",
+        "((Engine.Stage.RowSum::run e p u rows) = (Engine.Stage.RowSum::runWords e p u 0 0 (total0 e p u 0) (prim multiply 12 rows : Nat)))",
+        "propext",
+    );
+    assert_pinned(
+        &proofs,
+        "columns_are_signed_total",
+        "(((colValue e p u g n) + (Engine.Stage.RowSum::negatives e g n)) = (Engine.Stage.Accumulate::signedTotal e p u g n))",
+        "Quot.sound, propext",
+    );
+    assert_pinned(
+        &proofs,
+        "carries_close",
+        "(((rowValue e p u row) + (prim multiply 39402006196394479212279040100143613805079739270465446667948293404245721771497210611414266254884915640806627990306816 (prim quotient (total11 e p u row) 4294967296 0 : Nat) : Nat)) = ((colValue e p u (prim multiply row u : Nat) u) + (Engine.Stage.RowSum::negatives e (prim multiply row u : Nat) u)))",
+        "Quot.sound, propext",
+    );
+    assert_pinned(
+        &proofs,
+        "column_bound",
+        "((Engine.Stage.RowSum::column e p u g i n) <= (prim multiply 4294967295 n : Nat))",
+        "Quot.sound, propext",
+    );
+    assert_pinned(
+        &proofs,
+        "negatives_bound",
+        "((Engine.Stage.RowSum::negatives e g n) <= n)",
+        "Quot.sound, propext",
+    );
+    assert_pinned(
+        &proofs,
+        "output_is_word",
+        "((Engine.Stage.RowSum::word x) < 4294967296)",
+        "Quot.sound, propext",
+    );
+    assert_pinned(
+        &proofs,
+        "term_words_value",
+        "((Engine.Word::limbsValue (termFrom lo hi pos 12)) = (Engine.Stage.Accumulate::termValue lo hi pos))",
+        "Quot.sound, propext",
+    );
+    assert_pinned(
+        &proofs,
+        "add_exact",
+        "((Engine.Word::sumOf register (termFrom lo hi pos 12) 0) = (((Engine.Word::limbsValue register) + (Engine.Word::limbsValue (termFrom lo hi pos 12))) + 0))",
+        "Quot.sound, propext",
+    );
+    assert_pinned(
+        &proofs,
+        "complement_twelve",
+        "(((Engine.Word::limbsValue (complement (termFrom lo hi pos 12))) + ((Engine.Word::limbsValue (termFrom lo hi pos 12)) + 1)) = 39402006196394479212279040100143613805079739270465446667948293404245721771497210611414266254884915640806627990306816)",
+        "Quot.sound, propext",
+    );
+    assert_pinned(
+        &proofs,
+        "subtract_exact",
+        "((((Engine.Word::limbsValue (Engine.Word::addLimbs register (complement (termFrom lo hi pos 12)) 1)) + (Engine.Word::carryWeight register (complement (termFrom lo hi pos 12)) 1)) + (Engine.Word::limbsValue (termFrom lo hi pos 12))) = ((Engine.Word::limbsValue register) + 39402006196394479212279040100143613805079739270465446667948293404245721771497210611414266254884915640806627990306816))",
+        "Quot.sound, propext",
+    );
+    assert!(
+        proofs.contains("\\importmodule{Engine.Stage.RowSum}")
+            && !proofs.contains("\n  name: column,"),
+        "the proofs must read the stage, not restate it"
+    );
+    for (name, body) in [
+        (
+            "position",
+            "body: (word (((entryAt entries g 3) + 168) + (prim subtract 4294967296 (word (Engine.Stage.Greedy::nth powers (prim remainder g units 0 : Nat))) : Nat)))",
+        ),
+        (
+            "run",
+            "body: (runWords entries powers units 0 0 (startTotal entries powers units 0) (prim multiply 12 rows : Nat))",
+        ),
+    ] {
+        assert!(
+            declaration(&stage, name).contains(body),
+            "{name} changed"
+        );
+    }
 }
 
 /// `KN-81`: Softmax over a row of scores is defined in LexLean, not Rust: Engine.Stage.Softmax::run reads each score as a signed 64-bit value in two little-endian words, weights it by exp2Neg (KN-56) of the largest score less its own, and writes each weight times 2^30 over the exact sum of the weights, rounded half to even; Lean proves, for every row, that no score is above the largest, that each weight is exp2Neg's, and that a non-empty row's sum is at least 2^30, and evaluates the stage equal to crates/exact's softmax_exp2 on nine rows, which the kernel test replays against the Rust
@@ -5664,4 +5778,1784 @@ fn kernel_kn_82() {
 {found}");
     }
     assert_routed(82, "Kernel.Encode::encodeAnswer");
+}
+
+/// `KN-95`: The output head's dense product runs on WebGPU in integers only, as a fourth kernel defined in LexLean beside the q4 product's: denseAccumulate adds each input's 16-bit code times its half weight into the row's 384-bit two's-complement register at its group's power, up to 2048 inputs, skipping groups past the row's width; decision 48 prints it as kernel 6, Lean checks the guest prints it exactly as renderKernel does, and Lean runs it with the quantiser and the rounding kernel on a hologram_ai_exact fixture of two rows of 32 half weights, zero, subnormal and largest finite among them, and gets dense_product_with's rows
+#[test]
+fn kernel_kn_95() {
+    assert_proofs_are_gated();
+    assert_pinned(
+        &model("app/src/Proofs/GpuQ4Chain.lex.tex"),
+        "dense_row_matches_exact",
+        "((Engine.Gpu::nthBuffer (project (Engine.GpuRun::runAll 900 (fun (m : Engine.Gpu::Machine) (e : Engine.Gpu::Expr) => (Engine.Gpu::eval m e)) 2 (record Engine.Gpu::Machine {buffers := (project (Engine.GpuRun::runAll 900 (fun (m : Engine.Gpu::Machine) (e : Engine.Gpu::Expr) => (Engine.Gpu::eval m e)) 2 (record Engine.Gpu::Machine {buffers := (cons (cons 4294966729 (cons 4294967081 (cons 4294967040 (cons 4294966272 (cons 4294967067 (cons 294 (cons 4294938368 (cons 0 (cons 32 (cons 4096 (cons 0 (cons 256 (cons 4294966815 (cons 4294967280 (cons 0 (cons 4294967280 (cons 2476 (cons 512 (cons 4294967280 (cons 265 (cons 4294966768 (cons 510 (cons 32 (cons 4294934784 (cons 4294967288 (cons 288 (cons 4294967284 (cons 4294967294 (cons 4294967232 (cons 1441 (cons 4294967168 (cons 15 (nil Nat))))))))))))))))))))))))))))))))) (cons (cons 1430144537 (cons 102202 (cons 3526847775 (cons 10704 (cons 1404628537 (cons 2830412270 (cons 1362921683 (cons 1180659896 (cons 3235834506 (cons 1228905597 (cons 3923659967 (cons 4104302296 (cons 3259627804 (cons 3599647722 (cons 2591308769 (cons 3617227430 (cons 1665251947 (cons 695883207 (cons 763283582 (cons 2229213358 (cons 846430211 (cons 3954447145 (cons 2187673206 (cons 598088509 (cons 2608081371 (cons 234716159 (cons 323262589 (cons 2808617743 (cons 702919287 (cons 2981642025 (cons 2392372116 (cons 2361431086 (nil Nat))))))))))))))))))))))))))))))))) (cons (cons 7 (nil Nat)) (cons (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (nil Nat))))))))))))))))))))))))) (cons (cons 0 (cons 0 (nil Nat))) (cons (cons 32 (nil Nat)) (nil (List Nat)))))))), locals := (Engine.Gpu::blank 43), invocation := 0, group := 0}) (Engine.Gpu::denseAccumulate)) buffers), locals := (Engine.Gpu::blank 43), invocation := 0, group := 0}) (Engine.Gpu::q4Finish)) buffers) 4) = (cons 1250986792 (cons 3330998693 (nil Nat))))",
+        "",
+    );
+    assert_pinned(
+        &model("app/src/Proofs/GpuCode.lex.tex"),
+        "dense_accumulate_code_prints_tree",
+        "((Engine.Code::renderKernelC 6 43 (record Engine.Code::Pieces {p0 := (Engine.Code::denseAccumulateCode0), p1 := (Engine.Code::denseAccumulateCode1), p2 := (Engine.Code::denseAccumulateCode2), p3 := (Engine.Code::denseAccumulateCode3), p4 := (Engine.Code::denseAccumulateCode4), p5 := (Engine.Code::denseAccumulateCode5), p6 := (Engine.Code::denseAccumulateCode6), p7 := (Engine.Code::denseAccumulateCode7), p8 := (Engine.Code::denseAccumulateCode8), p9 := (Engine.Code::denseAccumulateCode9), p10 := (Engine.Code::denseAccumulateCode10), p11 := (Engine.Code::denseAccumulateCode11), p12 := (Engine.Code::denseAccumulateCode12), p13 := (Engine.Code::denseAccumulateCode13), p14 := (Engine.Code::denseAccumulateCode14), p15 := (Engine.Code::denseAccumulateCode15), p16 := (Engine.Code::denseAccumulateCode16), p17 := (Engine.Code::denseAccumulateCode17), p18 := (Engine.Code::denseAccumulateCode18), p19 := (Engine.Code::denseAccumulateCode19), p20 := (Engine.Code::denseAccumulateCode20), p21 := 0x, p22 := 0x, p23 := 0x, p24 := 0x, p25 := 0x, p26 := 0x, p27 := 0x, p28 := 0x, p29 := 0x, p30 := 0x, p31 := 0x}) 0x) = (Engine.Gpu::renderKernel 6 43 (Engine.Gpu::denseAccumulate)))",
+        "Quot.sound, propext",
+    );
+    let gpu = model("app/src/Engine/Gpu.lex.tex");
+    let found = declaration(&gpu, "denseAccumulate");
+    assert!(
+        found.contains("parameters: []") && found.contains("result: Stmt"),
+        "denseAccumulate must be one kernel tree for every width:\n{found}"
+    );
+    let render = model("app/src/Kernel/Render.lex.tex");
+    let render = declaration(&render, "renderText");
+    assert!(
+        render.contains("(Engine.Code::renderKernelC 6 43 (record Engine.Code::Pieces {p0 := (Engine.Code::denseAccumulateCode0)"),
+        "decision 48 must print the dense kernel's checked code as kernel 6:\n{render}"
+    );
+    let claims: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(root().join("crates/conformance/tests/kernel/claims/048.json"))
+            .expect("the claims the crates make of the kernel"),
+    )
+    .expect("048.json is JSON");
+    let mut text = String::new();
+    for piece in 0u8.. {
+        let request: String = [48u8, 6, 0, piece, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let answer = claims["claims"]
+            .as_array()
+            .expect("a list of claims")
+            .iter()
+            .find(|one| one["request"].as_str() == Some(request.as_str()))
+            .and_then(|one| one["answer"].as_str())
+            .unwrap_or_else(|| panic!("no claim for decision 48's {request}"));
+        if answer.is_empty() {
+            break;
+        }
+        text.push_str(answer);
+    }
+    assert!(
+        !text.is_empty() && !text.contains("f32") && !text.contains("f16"),
+        "the dense kernel must be integers only:\n{text}"
+    );
+    assert_claimed(
+        48,
+        &[(
+            vec![48, 6, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            "invalid request",
+        )],
+    );
+}
+
+/// `KN-62`: One attention head is defined in LexLean, not Rust: Engine.Stage.Attention::attend sums each cached key's binary32 products with the query exactly and rounds once by Engine.Stage.Binary32::round, takes each score's softmax exponent, runs KN-81's softmax, and sums the weights times each cached value exactly and rounds once, reading grouped-query key and value heads; Lean proves every score and output is a word and a head gives head_dim words, and evaluates heads and roundings that the kernel test replays through cpu-decode's attend_head and crates/exact's round_to_binary32
+#[test]
+fn kernel_kn_62() {
+    assert_proofs_are_gated();
+    let proofs = model("app/src/Proofs/StageAttention.lex.tex");
+    let rounding = model("app/src/Proofs/StageBinary32.lex.tex");
+    for (module, name) in [
+        (&proofs, "attention_score_is_word"),
+        (&proofs, "attention_out_is_word"),
+        (&proofs, "attention_head_count"),
+        (&rounding, "binary32_round_is_word"),
+    ] {
+        assert!(
+            module.contains(&format!("\n  name: {name},\n")),
+            "{name} is the stage's guarantee"
+        );
+    }
+    let mut heads = 0;
+    while proofs.contains(&format!("\n  name: attention_head_row_{heads},\n")) {
+        let found = declaration(&proofs, &format!("attention_head_row_{heads}"));
+        assert!(
+            found.contains("proof: reflexivity{}") && found.contains("axioms: []"),
+            "attention_head_row_{heads} must be evaluated by Lean:\n{found}"
+        );
+        let statement = found
+            .split("statement: ((Engine.Stage.Attention::attend ")
+            .nth(1)
+            .unwrap_or_else(|| panic!("attention_head_row_{heads} is not an evaluation of attend"));
+        let (query, rest) = cons_list(statement);
+        let (keys, rest) = cons_list(rest.trim_start());
+        let (values, rest) = cons_list(rest.trim_start());
+        let (numbers, rest) = rest.trim_start().split_once(')').expect("the head's sizes");
+        let n: Vec<usize> = numbers
+            .split_whitespace()
+            .map(|x| x.parse().expect("a size"))
+            .collect();
+        let [hq, group, kv_heads, head_dim, seen, root] = n[..] else {
+            panic!("attention_head_row_{heads}: six sizes")
+        };
+        let expected = cons_list(rest.trim_start().strip_prefix("= ").expect("an equation")).0;
+        let words = |xs: &[u64]| xs.iter().map(|&x| x as u32).collect::<Vec<u32>>();
+        let (query, keys, values) = (words(&query), words(&keys), words(&values));
+        let rust: Vec<u64> = hologram_ai_cpu_decode::attend_head(
+            &query[hq * head_dim..(hq + 1) * head_dim],
+            &keys[..seen * kv_heads * head_dim],
+            &values[..seen * kv_heads * head_dim],
+            hq / group,
+            kv_heads,
+            root as i128,
+        )
+        .expect("finite values")
+        .into_iter()
+        .map(u64::from)
+        .collect();
+        assert_eq!(
+            rust, expected,
+            "attention_head_row_{heads}: cpu-decode disagrees with the stage"
+        );
+        heads += 1;
+    }
+    assert!(heads >= 4, "four heads are evaluated, found {heads}");
+    let mut rows = 0;
+    while rounding.contains(&format!("\n  name: binary32_row_{rows},\n")) {
+        let found = declaration(&rounding, &format!("binary32_row_{rows}"));
+        assert!(
+            found.contains("proof: reflexivity{}") && found.contains("axioms: []"),
+            "binary32_row_{rows} must be evaluated by Lean:\n{found}"
+        );
+        let statement = found
+            .split("statement: ((Engine.Stage.Binary32::round ")
+            .nth(1)
+            .unwrap_or_else(|| panic!("binary32_row_{rows} is not an evaluation of round"));
+        let (args, result) = statement.split_once(") = ").expect("an equation");
+        let args: Vec<u128> = args
+            .split_whitespace()
+            .map(|x| x.parse().expect("a number below 2^128"))
+            .collect();
+        let (negative, n, k) = (args[0] == 1, args[1], args[2] as i32);
+        let expected: u32 = result
+            .split(')')
+            .next()
+            .unwrap_or(result)
+            .parse()
+            .expect("bits");
+        let mut row = hologram_ai_exact::Row::ZERO;
+        row.add_scaled(n & u128::from(u64::MAX), -k, negative);
+        row.add_scaled(n >> 64, 64 - k, negative);
+        assert_eq!(
+            hologram_ai_exact::round_to_binary32(&row),
+            expected,
+            "binary32_row_{rows}: crates/exact rounds (-1)^{negative} {n} 2^-{k} differently"
+        );
+        rows += 1;
+    }
+    assert!(rows >= 12, "twelve roundings are evaluated, found {rows}");
+}
+
+/// `KN-63`: A row's register is rounded to binary32 in LexLean, not Rust: Engine.Stage.RowFinish::run reads each row's twelve words from KN-59 as a 384-bit two's-complement value whose bit 0 weighs 2^-192 and rounds it once by Engine.Stage.Binary32::round, ties to even; Lean proves every output is a word and run gives one word a row, and evaluates rows that the kernel test replays through crates/exact's round_to_binary32
+#[test]
+fn kernel_kn_63() {
+    assert_proofs_are_gated();
+    let proofs = model("app/src/Proofs/StageRowFinish.lex.tex");
+    for name in ["row_finish_is_word", "row_finish_count"] {
+        assert!(
+            proofs.contains(&format!("\n  name: {name},\n")),
+            "{name} is the stage's guarantee"
+        );
+    }
+    let mut rows = 0;
+    while proofs.contains(&format!("\n  name: row_finish_row_{rows},\n")) {
+        let found = declaration(&proofs, &format!("row_finish_row_{rows}"));
+        assert!(
+            found.contains("proof: reflexivity{}") && found.contains("axioms: []"),
+            "row_finish_row_{rows} must be evaluated by Lean:\n{found}"
+        );
+        let statement = found
+            .split("statement: ((Engine.Stage.RowFinish::run ")
+            .nth(1)
+            .unwrap_or_else(|| panic!("row_finish_row_{rows} is not an evaluation of run"));
+        let (words, rest) = cons_list(statement);
+        let rest = rest.trim_start().strip_prefix("1) = ").expect("one row");
+        let expected = cons_list(rest).0;
+        assert_eq!(words.len(), 12, "row_finish_row_{rows}: twelve words");
+        // The register's magnitude, two's complement over 384 bits.
+        let negative = words[11] >> 31 == 1;
+        let mut magnitude: Vec<u64> = words.clone();
+        if negative {
+            let mut carry = 1u64;
+            for word in &mut magnitude {
+                let flipped = (!*word & 0xffff_ffff) + carry;
+                *word = flipped & 0xffff_ffff;
+                carry = flipped >> 32;
+            }
+        }
+        let mut row = hologram_ai_exact::Row::ZERO;
+        for (i, &word) in magnitude.iter().enumerate() {
+            row.add_scaled(u128::from(word), 32 * i as i32 - 192, negative);
+        }
+        let rust = vec![u64::from(hologram_ai_exact::round_to_binary32(&row))];
+        assert_eq!(
+            rust, expected,
+            "row_finish_row_{rows}: crates/exact rounds the register {words:?} differently"
+        );
+        rows += 1;
+    }
+    assert!(rows >= 8, "eight rows are evaluated, found {rows}");
+}
+
+/// `KN-83`: SiLU is defined in LexLean, not Rust: Engine.Stage.Silu::run reads each value as a signed 64-bit integer in units of 2^-16 in two little-endian words, takes its exponent |x| log2(e) in units of 2^-8 rounded half to even, its weight by exp2Neg (KN-56), and writes x 2^30 / (2^30 + w), or x w / (2^30 + w) below zero, rounded half to even; Lean proves run gives two words a value, and evaluates rows that the kernel test replays through crates/exact's silu
+#[test]
+fn kernel_kn_83() {
+    assert_proofs_are_gated();
+    let proofs = model("app/src/Proofs/StageSilu.lex.tex");
+    assert!(
+        proofs.contains("\n  name: silu_count,\n"),
+        "silu_count is the stage's guarantee"
+    );
+    let mut rows = 0;
+    while proofs.contains(&format!("\n  name: silu_row_{rows},\n")) {
+        let found = declaration(&proofs, &format!("silu_row_{rows}"));
+        assert!(
+            found.contains("proof: reflexivity{}") && found.contains("axioms: []"),
+            "silu_row_{rows} must be evaluated by Lean:\n{found}"
+        );
+        let statement = found
+            .split("statement: ((Engine.Stage.Silu::run ")
+            .nth(1)
+            .unwrap_or_else(|| panic!("silu_row_{rows} is not an evaluation of run"));
+        let (words, rest) = cons_list(statement);
+        let (count, rest) = rest.trim_start().split_once(')').expect("a count");
+        let expected = cons_list(rest.trim_start().strip_prefix("= ").expect("an equation")).0;
+        let count: usize = count.parse().expect("a count");
+        assert_eq!(words.len(), 2 * count, "silu_row_{rows}: two words a value");
+        let rust: Vec<u64> = words
+            .chunks(2)
+            .flat_map(|pair| {
+                let y = hologram_ai_exact::silu((pair[0] | (pair[1] << 32)) as i64) as u64;
+                [y & 0xffff_ffff, y >> 32]
+            })
+            .collect();
+        assert_eq!(
+            rust, expected,
+            "silu_row_{rows}: crates/exact disagrees with the stage"
+        );
+        rows += 1;
+    }
+    assert!(rows >= 1, "a row is evaluated, found {rows}");
+}
+
+/// `KN-90`: The feed-forward's fixed-point entry and gated product are defined in LexLean, not Rust: Engine.Stage.Gated::entry puts a binary32 gate value on units of 2^-16, rounded half to even, as cpu-decode's shift_even, and gatedWord multiplies its SiLU (KN-83) by the up value exactly and rounds once by KN-62's Binary32::round, as cpu-decode's round_exact step; Lean proves every product is a word and one output a pair, and evaluates entries and products that the kernel test replays through cpu-decode's arithmetic on crates/exact's silu and round_exact
+#[test]
+fn kernel_kn_90() {
+    use hologram_ai_exact::Dyadic;
+    assert_proofs_are_gated();
+    let proofs = model("app/src/Proofs/StageGated.lex.tex");
+    for name in ["gated_is_word", "gated_entry_count", "gated_count"] {
+        assert!(
+            proofs.contains(&format!("\n  name: {name},\n")),
+            "{name} is the stage's guarantee"
+        );
+    }
+    // cpu-decode's shift_even and gated step, whose arithmetic the replay repeats.
+    let decoder = std::fs::read_to_string(root().join("crates/cpu-decode/src/lib.rs"))
+        .expect("cpu-decode's source");
+    for line in [
+        "let up = rest > half || (rest == half && whole & 1 == 1);",
+        "let fixed = i64::try_from(shift_even(g.mantissa, g.exponent + 16))",
+        "let a = exact::silu(fixed);",
+        "i128::from(a) * u.mantissa,",
+        "u.exponent - 16,",
+    ] {
+        assert!(
+            decoder.contains(line),
+            "cpu-decode's gated step changed: {line}"
+        );
+    }
+    let shift_even = |value: i128, shift: i32| -> i128 {
+        if shift >= 0 {
+            return value
+                .checked_shl(shift.unsigned_abs())
+                .unwrap_or(if value < 0 { i128::MIN } else { i128::MAX });
+        }
+        let by = shift.unsigned_abs();
+        if by >= 127 {
+            return 0;
+        }
+        let magnitude = value.unsigned_abs();
+        let (whole, rest, half) = (
+            magnitude >> by,
+            magnitude & ((1u128 << by) - 1),
+            1u128 << (by - 1),
+        );
+        let up = rest > half || (rest == half && whole & 1 == 1);
+        let rounded = (whole + u128::from(up)) as i128;
+        if value < 0 {
+            -rounded
+        } else {
+            rounded
+        }
+    };
+    let entry = |g: u32| -> i64 {
+        let g = Dyadic::from_binary32(g).expect("finite");
+        i64::try_from(shift_even(g.mantissa, g.exponent + 16)).expect("within i64")
+    };
+    let row = |name: &str, function: &str| -> (Vec<u64>, String) {
+        let found = declaration(&proofs, name);
+        assert!(
+            found.contains("proof: reflexivity{}") && found.contains("axioms: []"),
+            "{name} must be evaluated by Lean:\n{found}"
+        );
+        let statement = found
+            .split(&format!("statement: ((Engine.Stage.Gated::{function} "))
+            .nth(1)
+            .unwrap_or_else(|| panic!("{name} is not an evaluation of {function}"));
+        let (xs, rest) = cons_list(statement);
+        (xs, rest.to_string())
+    };
+    let (gs, rest) = row("gated_entry_row_0", "entryFrom");
+    let (_, rest) = rest.trim_start().split_once(')').expect("the sizes");
+    let expected = cons_list(rest.trim_start().strip_prefix("= ").expect("an equation")).0;
+    let rust: Vec<u64> = gs.iter().map(|&g| entry(g as u32) as u64).collect();
+    let mut wrong = Vec::new();
+    if rust != expected {
+        wrong.push(format!("gated_entry_row_0: cpu-decode gives {rust:?}"));
+    }
+    let (gs, rest) = row("gated_row_0", "gatedFrom");
+    let (us, rest) = cons_list(rest.trim_start());
+    let (_, rest) = rest.trim_start().split_once(')').expect("the sizes");
+    let expected = cons_list(rest.trim_start().strip_prefix("= ").expect("an equation")).0;
+    let rust: Vec<u64> = gs
+        .iter()
+        .zip(&us)
+        .map(|(&g, &u)| {
+            let a = hologram_ai_exact::silu(entry(g as u32));
+            let u = Dyadic::from_binary32(u as u32).expect("finite");
+            u64::from(hologram_ai_exact::round_exact(
+                i128::from(a) * u.mantissa,
+                u.exponent - 16,
+            ))
+        })
+        .collect();
+    if rust != expected {
+        wrong.push(format!("gated_row_0: cpu-decode gives {rust:?}"));
+    }
+    assert!(
+        wrong.is_empty(),
+        "cpu-decode's gated step disagrees with the stage:\n{}",
+        wrong.join("\n")
+    );
+}
+
+/// `KN-86`: The rotary sine table, angle and quarter-wave reading are defined in LexLean, not Rust: Engine.Stage.Rotary::sineEntry generates entry r, the integer nearest 2^30 sin(pi r / 32768), from pi by Machin's formula and the sine's Taylor series in integers over 2^120; sineTurn and cosineTurn read it by quadrant at the angle rounded half to even to 2^-16 of a turn; ropeAngle is position times frequency modulo a turn, rounded half to even to 2^-32 of a turn; Lean evaluates entries, sines, cosines and angles that the kernel test replays through crates/exact's sine_quarter, sine_turn, cosine_turn and rope_angle
+#[test]
+fn kernel_kn_86() {
+    assert_proofs_are_gated();
+    let proofs = model("app/src/Proofs/StageRotary.lex.tex");
+    let word = |v: i32| u64::from(v as u32);
+    type Replay<'a> = (&'a str, &'a str, &'a dyn Fn(&[u128]) -> u64);
+    let rows: [Replay; 4] = [
+        ("rotary_entries_row_0", "sineEntry", &|a| {
+            u64::from(hologram_ai_exact::sine_quarter()[a[0] as usize])
+        }),
+        ("rotary_sines_row_0", "sineTurn", &|a| {
+            word(hologram_ai_exact::sine_turn(a[0] as u32))
+        }),
+        ("rotary_cosines_row_0", "cosineTurn", &|a| {
+            word(hologram_ai_exact::cosine_turn(a[0] as u32))
+        }),
+        ("rotary_angles_row_0", "ropeAngle", &|a| {
+            u64::from(hologram_ai_exact::rope_angle(a[0] as u32, a[1] as u64))
+        }),
+    ];
+    let mut wrong = Vec::new();
+    for (name, function, rust) in rows {
+        let found = declaration(&proofs, name);
+        assert!(
+            found.contains("proof: reflexivity{}") && found.contains("axioms: []"),
+            "{name} must be evaluated by Lean:\n{found}"
+        );
+        let statement = found.split("statement: (").nth(1).expect("a statement");
+        let (asked, expected) = statement.split_once(") = ").expect("an equation");
+        let given: Vec<u64> = asked
+            .split(&format!("Engine.Stage.Rotary::{function} "))
+            .skip(1)
+            .map(|call| {
+                let args: Vec<u128> = call
+                    .split(')')
+                    .next()
+                    .unwrap_or(call)
+                    .split_whitespace()
+                    .map(|x| x.parse().expect("an argument"))
+                    .collect();
+                rust(&args)
+            })
+            .collect();
+        let expected = cons_list(expected).0;
+        if given != expected {
+            wrong.push(format!("{name}: crates/exact gives {given:?}"));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "crates/exact disagrees with the stage:\n{}",
+        wrong.join("\n")
+    );
+}
+
+/// `KN-87`: The rotary frequencies are defined in LexLean, not Rust: Engine.Stage.RopeFrequency::plain is theta^(-2i / head_dim) / (2 pi) in units of 2^-64 of a turn per position, generated in integers over 2^62 with logarithms by squaring, powers by square roots and pi by Machin's formula, and llama3 scales it as Llama 3 does, kept above high / original turns, divided by factor below low / original, blended between, each division rounded half to even; Lean evaluates frequencies that the kernel test replays through crates/exact's rope_frequencies
+#[test]
+fn kernel_kn_87() {
+    use hologram_ai_exact::RopeScaling;
+    assert_proofs_are_gated();
+    let proofs = model("app/src/Proofs/StageRopeFrequency.lex.tex");
+    let mut wrong = Vec::new();
+    for (name, function) in [
+        ("rope_plain_row_0", "plain"),
+        ("rope_llama3_row_0", "llama3"),
+    ] {
+        let found = declaration(&proofs, name);
+        assert!(
+            found.contains("proof: reflexivity{}") && found.contains("axioms: []"),
+            "{name} must be evaluated by Lean:\n{found}"
+        );
+        let statement = found.split("statement: (").nth(1).expect("a statement");
+        let (asked, expected) = statement.split_once(") = ").expect("an equation");
+        let given: Vec<u64> = asked
+            .split(&format!("Engine.Stage.RopeFrequency::{function} "))
+            .skip(1)
+            .map(|call| {
+                let a: Vec<u64> = call
+                    .split(')')
+                    .next()
+                    .unwrap_or(call)
+                    .split_whitespace()
+                    .map(|x| x.parse().expect("an argument"))
+                    .collect();
+                let scaling = if a.len() == 7 {
+                    RopeScaling::Llama3 {
+                        factor: a[3] as u32,
+                        low: a[4] as u32,
+                        high: a[5] as u32,
+                        original: a[6] as u32,
+                    }
+                } else {
+                    RopeScaling::None
+                };
+                hologram_ai_exact::rope_frequencies(a[1] as u32, a[0], scaling)
+                    .expect("frequencies within bounds")[a[2] as usize]
+            })
+            .collect();
+        let expected = cons_list(expected).0;
+        if given != expected {
+            wrong.push(format!("{name}: crates/exact gives {given:?}"));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "crates/exact disagrees with the stage:\n{}",
+        wrong.join("\n")
+    );
+}
+
+/// `KN-85`: RMS norm is defined in LexLean, not Rust: Engine.Stage.RmsNorm::run reads values and weights as signed 64-bit integers in units of 2^-16, takes r, the largest integer with count r^2 at most (the sum of squares plus count epsilon) 2^32, by the digit-by-digit integer root (KN-43), and writes each value times its weight times 2^16 over r, rounded half to even (KN-44), refusing a row whose root is 0; Lean proves run gives two words a value, and evaluates roots and rows that the kernel test replays through crates/exact's integer_root and rms_norm
+#[test]
+fn kernel_kn_85() {
+    assert_proofs_are_gated();
+    let proofs = model("app/src/Proofs/StageRmsNorm.lex.tex");
+    assert!(
+        proofs.contains("\n  name: rms_count,\n"),
+        "rms_count is the stage's guarantee"
+    );
+    let mut wrong = Vec::new();
+    // The roots Lean evaluated, through exact::integer_root.
+    let found = declaration(&proofs, "rms_root_row_0");
+    assert!(
+        found.contains("proof: reflexivity{}") && found.contains("axioms: []"),
+        "rms_root_row_0 must be evaluated by Lean:\n{found}"
+    );
+    let statement = found.split("statement: (").nth(1).expect("a statement");
+    let (asked, expected) = statement.split_once(") = ").expect("an equation");
+    let rust: Vec<u64> = asked
+        .split("Engine.Stage.RmsNorm::integerRoot ")
+        .skip(1)
+        .map(|v| {
+            let v: u128 = v.split(')').next().unwrap_or(v).parse().expect("a value");
+            hologram_ai_exact::integer_root(v) as u64
+        })
+        .collect();
+    let expected = cons_list(expected).0;
+    if rust != expected {
+        wrong.push(format!("rms_root_row_0: crates/exact gives {rust:?}"));
+    }
+    let mut rows = 0;
+    while proofs.contains(&format!("\n  name: rms_row_{rows},\n")) {
+        let found = declaration(&proofs, &format!("rms_row_{rows}"));
+        assert!(
+            found.contains("proof: reflexivity{}") && found.contains("axioms: []"),
+            "rms_row_{rows} must be evaluated by Lean:\n{found}"
+        );
+        let statement = found
+            .split("statement: ((Engine.Stage.RmsNorm::run ")
+            .nth(1)
+            .unwrap_or_else(|| panic!("rms_row_{rows} is not an evaluation of run"));
+        let (values, rest) = cons_list(statement);
+        let (weights, rest) = cons_list(rest.trim_start());
+        let (sizes, rest) = rest
+            .trim_start()
+            .split_once(')')
+            .expect("count and epsilon");
+        let expected = cons_list(rest.trim_start().strip_prefix("= ").expect("an equation")).0;
+        let sizes: Vec<u64> = sizes
+            .split_whitespace()
+            .map(|x| x.parse().expect("a number"))
+            .collect();
+        let signed = |words: &[u64]| -> Vec<i64> {
+            words
+                .chunks(2)
+                .map(|pair| (pair[0] | (pair[1] << 32)) as i64)
+                .collect()
+        };
+        assert_eq!(
+            values.len() as u64,
+            2 * sizes[0],
+            "rms_row_{rows}: two words a value"
+        );
+        let rust: Vec<u64> =
+            hologram_ai_exact::rms_norm(&signed(&values), &signed(&weights), sizes[1])
+                .unwrap_or_default()
+                .into_iter()
+                .flat_map(|y| [(y as u64) & 0xffff_ffff, (y as u64) >> 32])
+                .collect();
+        if rust != expected {
+            wrong.push(format!("rms_row_{rows}: crates/exact gives {rust:?}"));
+        }
+        rows += 1;
+    }
+    assert!(
+        wrong.is_empty(),
+        "crates/exact disagrees with the stage:\n{}",
+        wrong.join("\n")
+    );
+    assert!(rows >= 6, "six rows are evaluated, found {rows}");
+}
+
+/// `KN-61`: Requantising inputs to sixteen bits is defined in LexLean, not Rust: Engine.Stage.Requant::codes gives each binary32 input its 16-bit code under its group of 32's largest power of two that keeps every code within 32767, rounded half to even, and powers gives each group that power; Lean proves every code is a signed 16-bit word and every power a u32 word, and evaluates groups that the kernel test replays through crates/exact's quantise_with at the scheme cpu-decode runs
+#[test]
+fn kernel_kn_61() {
+    use hologram_ai_exact::{Grouping, Scheme, Width};
+    assert_proofs_are_gated();
+    let proofs = model("app/src/Proofs/StageRequant.lex.tex");
+    for name in ["requant_codes_are_signed_16", "requant_power_is_word"] {
+        assert!(
+            proofs.contains(&format!("\n  name: {name},\n")),
+            "{name} is the stage's guarantee"
+        );
+    }
+    // A group's 32 values are written as two lists of 16, joined.
+    let joined = |text: &str| -> (Vec<u64>, String) {
+        let rest = text
+            .strip_prefix("(Engine.Word::joined ")
+            .expect("a joined list");
+        let (mut first, rest) = cons_list(rest);
+        let (second, rest) = cons_list(rest.trim_start());
+        first.extend(second);
+        (
+            first,
+            rest.strip_prefix(')').expect("a closed join").to_string(),
+        )
+    };
+    let row = |name: &str, function: &str| -> (Vec<u64>, Vec<u64>) {
+        let found = declaration(&proofs, name);
+        assert!(
+            found.contains("proof: reflexivity{}") && found.contains("axioms: []"),
+            "{name} must be evaluated by Lean:
+{found}"
+        );
+        let statement = found
+            .split(&format!("statement: ((Engine.Stage.Requant::{function} "))
+            .nth(1)
+            .unwrap_or_else(|| panic!("{name} is not an evaluation of {function}"));
+        let (input, rest) = joined(statement);
+        let rest = rest.trim_start().strip_prefix("1) = ").expect("one group");
+        let expected = if rest.starts_with("(Engine.Word::joined ") {
+            joined(rest).0
+        } else {
+            cons_list(rest).0
+        };
+        (input, expected)
+    };
+    let scheme = Scheme {
+        width: Width::Sixteen,
+        grouping: Grouping::Groups,
+    };
+    let mut groups = 0;
+    while proofs.contains(&format!(
+        "
+  name: requant_codes_row_{groups},
+"
+    )) {
+        let (input, codes) = row(&format!("requant_codes_row_{groups}"), "codes");
+        let (again, powers) = row(&format!("requant_powers_row_{groups}"), "powers");
+        assert_eq!(
+            input, again,
+            "group {groups}: one input for codes and power"
+        );
+        assert_eq!(input.len(), 32, "group {groups}: 32 inputs");
+        let words: Vec<u32> = input.iter().map(|&x| x as u32).collect();
+        let rust = hologram_ai_exact::quantise_with(&words, scheme).expect("finite inputs");
+        let rust_codes: Vec<u64> = rust
+            .codes()
+            .iter()
+            .map(|&c| u64::from(i32::from(c) as u32))
+            .collect();
+        assert_eq!(
+            rust_codes, codes,
+            "requant_codes_row_{groups}: crates/exact disagrees with the stage"
+        );
+        let rust_powers: Vec<u64> = rust
+            .exponents()
+            .iter()
+            .map(|&e| u64::from(e as u32))
+            .collect();
+        assert_eq!(
+            rust_powers, powers,
+            "requant_powers_row_{groups}: crates/exact's exponent disagrees with the stage"
+        );
+        groups += 1;
+    }
+    assert!(groups >= 4, "four groups are evaluated, found {groups}");
+}
+
+/// `KN-88`: Rotating a head's pairs is defined in LexLean, not Rust: Engine.Stage.Rotate::firstsFrom and secondsFrom give pair i of a head, at its frequency's angle (KN-86), as x cos - y sin and y cos + x sin, each summed exactly at 2^-179 and rounded once by KN-62's Binary32::round; Lean proves every output is a word and each half has one output a pair, and evaluates heads that the kernel test replays through cpu-decode's rotate arithmetic on crates/exact's rope_angle, cosine_turn, sine_turn and round_to_binary32
+#[test]
+fn kernel_kn_88() {
+    use hologram_ai_exact::{Dyadic, Row};
+    assert_proofs_are_gated();
+    let proofs = model("app/src/Proofs/StageRotate.lex.tex");
+    for name in [
+        "rotate_first_is_word",
+        "rotate_second_is_word",
+        "rotate_firsts_count",
+        "rotate_seconds_count",
+    ] {
+        assert!(
+            proofs.contains(&format!("\n  name: {name},\n")),
+            "{name} is the stage's guarantee"
+        );
+    }
+    // The decoder's rotation, whose arithmetic the replay below repeats: a
+    // change to it fails here before the rows are compared.
+    let decoder = std::fs::read_to_string(root().join("crates/cpu-decode/src/lib.rs"))
+        .expect("cpu-decode's source");
+    for line in [
+        "let angle = exact::rope_angle(position, f);",
+        "i128::from(exact::cosine_turn(angle)),",
+        "i128::from(exact::sine_turn(angle)),",
+        "add_to(&mut first, x.mantissa * c, x.exponent - 30);",
+        "add_to(&mut first, -(y.mantissa * s), y.exponent - 30);",
+        "add_to(&mut second, y.mantissa * c, y.exponent - 30);",
+        "add_to(&mut second, x.mantissa * s, x.exponent - 30);",
+        "head[i] = exact::round_to_binary32(&first);",
+        "head[i + half_width] = exact::round_to_binary32(&second);",
+    ] {
+        assert!(
+            decoder.contains(line),
+            "cpu-decode's rotate changed: {line}"
+        );
+    }
+    let add = |row: &mut Row, product: i128, exponent: i32| {
+        row.add_scaled(product.unsigned_abs(), exponent, product < 0);
+    };
+    let rotate = |head: &[u32], frequencies: &[u64], position: u32| -> Vec<u32> {
+        let half = head.len() / 2;
+        let mut out = head.to_vec();
+        for (i, &f) in frequencies.iter().enumerate().take(half) {
+            let angle = hologram_ai_exact::rope_angle(position, f);
+            let c = i128::from(hologram_ai_exact::cosine_turn(angle));
+            let s = i128::from(hologram_ai_exact::sine_turn(angle));
+            let x = Dyadic::from_binary32(head[i]).expect("finite");
+            let y = Dyadic::from_binary32(head[i + half]).expect("finite");
+            let mut first = Row::ZERO;
+            add(&mut first, x.mantissa * c, x.exponent - 30);
+            add(&mut first, -(y.mantissa * s), y.exponent - 30);
+            let mut second = Row::ZERO;
+            add(&mut second, y.mantissa * c, y.exponent - 30);
+            add(&mut second, x.mantissa * s, x.exponent - 30);
+            out[i] = hologram_ai_exact::round_to_binary32(&first);
+            out[i + half] = hologram_ai_exact::round_to_binary32(&second);
+        }
+        out
+    };
+    let mut wrong = Vec::new();
+    let mut rows = 0;
+    while proofs.contains(&format!("\n  name: rotate_firsts_row_{rows},\n")) {
+        for (part, offset) in [("firsts", 0), ("seconds", 1)] {
+            let name = format!("rotate_{part}_row_{rows}");
+            let found = declaration(&proofs, &name);
+            assert!(
+                found.contains("proof: reflexivity{}") && found.contains("axioms: []"),
+                "{name} must be evaluated by Lean:\n{found}"
+            );
+            let statement = found
+                .split(&format!("statement: ((Engine.Stage.Rotate::{part}From "))
+                .nth(1)
+                .unwrap_or_else(|| panic!("{name} is not an evaluation of {part}From"));
+            let (head, rest) = cons_list(statement);
+            let (frequencies, rest) = cons_list(rest.trim_start());
+            let (numbers, rest) = rest.trim_start().split_once(')').expect("the sizes");
+            let n: Vec<u64> = numbers
+                .split_whitespace()
+                .map(|x| x.parse().expect("a number"))
+                .collect();
+            let (position, half) = (n[0] as u32, n[1] as usize);
+            let expected = cons_list(rest.trim_start().strip_prefix("= ").expect("an equation")).0;
+            let head: Vec<u32> = head.iter().map(|&x| x as u32).collect();
+            let rotated = rotate(&head, &frequencies, position);
+            let rust: Vec<u64> = rotated[offset * half..(offset + 1) * half]
+                .iter()
+                .map(|&x| u64::from(x))
+                .collect();
+            if rust != expected {
+                wrong.push(format!("{name}: cpu-decode's rotation gives {rust:?}"));
+            }
+        }
+        rows += 1;
+    }
+    assert!(
+        wrong.is_empty(),
+        "cpu-decode's rotation disagrees with the stage:\n{}",
+        wrong.join("\n")
+    );
+    assert!(rows >= 4, "four heads are evaluated, found {rows}");
+}
+
+/// `KN-89`: The residual and bias additions are defined in LexLean, not Rust: Engine.Stage.Residual::addWord is two binary32 values summed exactly at 2^-149 and rounded once by KN-62's Binary32::round, as cpu-decode's add; Lean proves every sum is a word and the addition commutes, for every input, and evaluates sums that the kernel test replays through cpu-decode's add arithmetic on crates/exact's Row and round_to_binary32
+#[test]
+fn kernel_kn_89() {
+    use hologram_ai_exact::{Dyadic, Row};
+    assert_proofs_are_gated();
+    let proofs = model("app/src/Proofs/StageResidual.lex.tex");
+    assert_pinned(
+        &proofs,
+        "residual_add_commutes",
+        "((Engine.Stage.Residual::addWord a b) = (Engine.Stage.Residual::addWord b a))",
+        "Quot.sound, propext",
+    );
+    assert!(
+        proofs.contains("\n  name: residual_add_is_word,\n"),
+        "residual_add_is_word is the stage's guarantee"
+    );
+    // cpu-decode's add, whose arithmetic the replay repeats.
+    let decoder = std::fs::read_to_string(root().join("crates/cpu-decode/src/lib.rs"))
+        .expect("cpu-decode's source");
+    for line in [
+        "fn add(a: u32, b: u32) -> Result<u32, DecodeError> {",
+        "add_to(&mut row, a.mantissa, a.exponent);",
+        "add_to(&mut row, b.mantissa, b.exponent);",
+        "Ok(exact::round_to_binary32(&row))",
+    ] {
+        assert!(decoder.contains(line), "cpu-decode's add changed: {line}");
+    }
+    let add = |a: u32, b: u32| -> u32 {
+        let (a, b) = (
+            Dyadic::from_binary32(a).expect("finite"),
+            Dyadic::from_binary32(b).expect("finite"),
+        );
+        let mut row = Row::ZERO;
+        row.add_scaled(a.mantissa.unsigned_abs(), a.exponent, a.mantissa < 0);
+        row.add_scaled(b.mantissa.unsigned_abs(), b.exponent, b.mantissa < 0);
+        hologram_ai_exact::round_to_binary32(&row)
+    };
+    let found = declaration(&proofs, "residual_row_0");
+    assert!(
+        found.contains("proof: reflexivity{}") && found.contains("axioms: []"),
+        "residual_row_0 must be evaluated by Lean:\n{found}"
+    );
+    let statement = found
+        .split("statement: ((Engine.Stage.Residual::addFrom ")
+        .nth(1)
+        .expect("an evaluation of addFrom");
+    let (xs, rest) = cons_list(statement);
+    let (ys, rest) = cons_list(rest.trim_start());
+    let (_, rest) = rest.trim_start().split_once(')').expect("the sizes");
+    let expected = cons_list(rest.trim_start().strip_prefix("= ").expect("an equation")).0;
+    let rust: Vec<u64> = xs
+        .iter()
+        .zip(&ys)
+        .map(|(&a, &b)| u64::from(add(a as u32, b as u32)))
+        .collect();
+    assert_eq!(
+        rust, expected,
+        "residual_row_0: cpu-decode's add disagrees with the stage"
+    );
+}
+
+/// `KN-91`: Reading a token's embedding row is defined in LexLean, not Rust: Engine.Stage.Embedding::halfRow, brainRow and singleRow read row id of an f16, bfloat16 or binary32 table, two 16-bit values or one 32-bit value to a little-endian word, and give the binary32 of the same value exactly, -0 as +0, as cpu-decode's step reads its embedding through Dense::at and round_exact; Lean proves every half read is a word and a row has hidden values, and evaluates rows that the kernel test replays through crates/exact's Dense::at and round_exact
+#[test]
+fn kernel_kn_91() {
+    use hologram_ai_exact::Dense;
+    assert_proofs_are_gated();
+    let proofs = model("app/src/Proofs/StageEmbedding.lex.tex");
+    for name in [
+        "embedding_half_is_word",
+        "embedding_half_count",
+        "embedding_brain_count",
+        "embedding_single_count",
+    ] {
+        assert!(
+            proofs.contains(&format!("\n  name: {name},\n")),
+            "{name} is the stage's guarantee"
+        );
+    }
+    let decoder = std::fs::read_to_string(root().join("crates/cpu-decode/src/lib.rs"))
+        .expect("cpu-decode's source");
+    for line in [
+        "let e = half(model.embedding, id * hidden + k)?;",
+        "Ok(exact::round_exact(e.mantissa, e.exponent))",
+        "weights.at(i).map_err(DecodeError::Exact)",
+    ] {
+        assert!(
+            decoder.contains(line),
+            "cpu-decode's embedding read changed: {line}"
+        );
+    }
+    let mut wrong = Vec::new();
+    let mut rows = 0;
+    while proofs.contains(&format!("\n  name: embedding_row_{rows},\n")) {
+        let name = format!("embedding_row_{rows}");
+        let found = declaration(&proofs, &name);
+        assert!(
+            found.contains("proof: reflexivity{}") && found.contains("axioms: []"),
+            "{name} must be evaluated by Lean:\n{found}"
+        );
+        let (format, statement) = ["halfRow", "brainRow", "singleRow"]
+            .iter()
+            .find_map(|f| {
+                found
+                    .split(&format!("statement: ((Engine.Stage.Embedding::{f} "))
+                    .nth(1)
+                    .map(|s| (*f, s))
+            })
+            .expect("an evaluation of a row");
+        let (words, rest) = cons_list(statement);
+        let (sizes, rest) = rest.trim_start().split_once(')').expect("id and hidden");
+        let s: Vec<usize> = sizes
+            .split_whitespace()
+            .map(|x| x.parse().expect("a size"))
+            .collect();
+        let (id, hidden) = (s[0], s[1]);
+        let expected = cons_list(rest.trim_start().strip_prefix("= ").expect("an equation")).0;
+        let bytes: Vec<u8> = words
+            .iter()
+            .flat_map(|&w| (w as u32).to_le_bytes())
+            .collect();
+        let table = match format {
+            "halfRow" => Dense::F16(&bytes),
+            "brainRow" => Dense::Bf16(&bytes),
+            _ => Dense::F32(&bytes),
+        };
+        let rust: Vec<u64> = (0..hidden)
+            .map(|k| {
+                let e = table.at(id * hidden + k).expect("a finite value");
+                u64::from(hologram_ai_exact::round_exact(e.mantissa, e.exponent))
+            })
+            .collect();
+        if rust != expected {
+            wrong.push(format!("{name}: cpu-decode's read gives {rust:?}"));
+        }
+        rows += 1;
+    }
+    assert!(
+        wrong.is_empty(),
+        "cpu-decode's embedding read disagrees with the stage:\n{}",
+        wrong.join("\n")
+    );
+    assert!(rows >= 4, "four rows are evaluated, found {rows}");
+}
+
+/// A LexLean list written as `(cons a ...)` or as `(Engine.Word::joined A B)`
+/// of such lists, at the start of `text`, and the text after it.
+fn joined_list(text: &str) -> (Vec<u64>, &str) {
+    if let Some(rest) = text.strip_prefix("(Engine.Word::joined ") {
+        let (mut first, rest) = joined_list(rest);
+        let (second, rest) = joined_list(rest.trim_start());
+        first.extend(second);
+        (first, rest.strip_prefix(')').expect("a closed join"))
+    } else {
+        cons_list(text)
+    }
+}
+
+/// `KN-92`: The logits head is defined in LexLean, not Rust: Engine.Stage.Head::head puts the input on KN-61's sixteen-bit codes and group powers, multiplies each row of f16 or binary32 weights by them exactly, each group at its own power, and rounds each logit once by KN-62's Binary32::round, as cpu-decode's head through crates/exact's dense_product_with; Lean proves every logit is a word and the head gives one logit a row, and evaluates heads that the kernel test replays through dense_product_with
+#[test]
+fn kernel_kn_92() {
+    use hologram_ai_exact::{Dense, DenseLayout, Grouping, Scheme, Width};
+    assert_proofs_are_gated();
+    let proofs = model("app/src/Proofs/StageHead.lex.tex");
+    for name in ["head_logit_is_word", "head_count"] {
+        assert!(
+            proofs.contains(&format!("\n  name: {name},\n")),
+            "{name} is the stage's guarantee"
+        );
+    }
+    let decoder = std::fs::read_to_string(root().join("crates/cpu-decode/src/lib.rs"))
+        .expect("cpu-decode's source");
+    for line in [
+        "} => exact::dense_product_with(",
+        "DenseLayout::OutputMajor,",
+        "const SCHEME: Scheme = Scheme {",
+        "width: Width::Sixteen,",
+        "grouping: Grouping::Groups,",
+    ] {
+        assert!(decoder.contains(line), "cpu-decode's head changed: {line}");
+    }
+    let scheme = Scheme {
+        width: Width::Sixteen,
+        grouping: Grouping::Groups,
+    };
+    let mut wrong = Vec::new();
+    let mut rows = 0;
+    while proofs.contains(&format!("\n  name: head_row_{rows},\n")) {
+        let name = format!("head_row_{rows}");
+        let found = declaration(&proofs, &name);
+        assert!(
+            found.contains("proof: reflexivity{}") && found.contains("axioms: []"),
+            "{name} must be evaluated by Lean:\n{found}"
+        );
+        let statement = found
+            .split("statement: ((Engine.Stage.Head::head ")
+            .nth(1)
+            .expect("an evaluation of head");
+        let (input, rest) = joined_list(statement);
+        let (format, rest) = rest.trim_start().split_once(' ').expect("a format");
+        let (table, rest) = joined_list(rest.trim_start());
+        let (sizes, rest) = rest.trim_start().split_once(')').expect("columns and rows");
+        let s: Vec<usize> = sizes
+            .split_whitespace()
+            .map(|x| x.parse().expect("a size"))
+            .collect();
+        let (columns, count) = (s[0], s[1]);
+        let expected = cons_list(rest.trim_start().strip_prefix("= ").expect("an equation")).0;
+        let input: Vec<u32> = input.iter().map(|&x| x as u32).collect();
+        let bytes: Vec<u8> = if format == "0" {
+            table
+                .iter()
+                .flat_map(|&w| (w as u32).to_le_bytes())
+                .take(2 * columns * count)
+                .collect()
+        } else {
+            table
+                .iter()
+                .flat_map(|&w| (w as u32).to_le_bytes())
+                .collect()
+        };
+        let weights = if format == "0" {
+            Dense::F16(&bytes)
+        } else {
+            Dense::F32(&bytes)
+        };
+        let rust: Vec<u64> = hologram_ai_exact::dense_product_with(
+            &input,
+            weights,
+            DenseLayout::OutputMajor,
+            columns,
+            count,
+            scheme,
+        )
+        .expect("a head within bounds")
+        .into_iter()
+        .map(u64::from)
+        .collect();
+        if rust != expected {
+            wrong.push(format!("{name}: dense_product_with gives {rust:?}"));
+        }
+        rows += 1;
+    }
+    assert!(
+        wrong.is_empty(),
+        "crates/exact's head disagrees with the stage:\n{}",
+        wrong.join("\n")
+    );
+    assert!(rows >= 3, "three heads are evaluated, found {rows}");
+}
+
+/// `KN-93`: A q4 product is defined in LexLean, not Rust: Engine.Stage.Q4Product::product puts the input on KN-61's sixteen-bit codes and group powers, multiplies each code by its four-bit weight less the block's zero point (eight, or packed) and by the block's f16 or binary32 scale, exactly, each group at its own power, and rounds each row once by KN-62's Binary32::round, as cpu-decode's products through crates/exact's q4_product_with; Lean proves every row is a word and the product gives one output a row, and evaluates products that the kernel test replays through q4_product_with
+#[test]
+fn kernel_kn_93() {
+    use hologram_ai_exact::{Grouping, Q4Matrix, Q4Scales, Q4Zeros, Scheme, Width};
+    assert_proofs_are_gated();
+    let proofs = model("app/src/Proofs/StageQ4Product.lex.tex");
+    for name in ["q4_row_is_word", "q4_count"] {
+        assert!(
+            proofs.contains(&format!("\n  name: {name},\n")),
+            "{name} is the stage's guarantee"
+        );
+    }
+    let decoder = std::fs::read_to_string(root().join("crates/cpu-decode/src/lib.rs"))
+        .expect("cpu-decode's source");
+    assert!(
+        decoder.contains("Self::Q4(matrix) => exact::q4_product_with(input, &matrix, SCHEME)?,"),
+        "cpu-decode's q4 product changed"
+    );
+    let scheme = Scheme {
+        width: Width::Sixteen,
+        grouping: Grouping::Groups,
+    };
+    let bytes = |words: &[u64]| -> Vec<u8> {
+        words
+            .iter()
+            .flat_map(|&w| (w as u32).to_le_bytes())
+            .collect()
+    };
+    let mut wrong = Vec::new();
+    let mut rows = 0;
+    while proofs.contains(&format!("\n  name: q4_row_{rows},\n")) {
+        let name = format!("q4_row_{rows}");
+        let found = declaration(&proofs, &name);
+        assert!(
+            found.contains("proof: reflexivity{}") && found.contains("axioms: []"),
+            "{name} must be evaluated by Lean:\n{found}"
+        );
+        let statement = found
+            .split("statement: ((Engine.Stage.Q4Product::product ")
+            .nth(1)
+            .expect("an evaluation of product");
+        let (input, rest) = joined_list(statement);
+        let (weights, rest) = joined_list(rest.trim_start());
+        let (zeros, rest) = cons_list(rest.trim_start());
+        let mut parts = rest.trim_start().splitn(3, ' ');
+        let packed = parts.next().expect("packed") == "1";
+        let format = parts.next().expect("format").to_string();
+        let rest = parts.next().expect("the rest");
+        let (scales, rest) = cons_list(rest.trim_start());
+        let (sizes, rest) = rest.trim_start().split_once(')').expect("the shape");
+        let s: Vec<usize> = sizes
+            .split_whitespace()
+            .map(|x| x.parse().expect("a size"))
+            .collect();
+        let (count, columns, block) = (s[0], s[1], s[2]);
+        let expected = cons_list(rest.trim_start().strip_prefix("= ").expect("an equation")).0;
+        let blocks = columns.div_ceil(block);
+        let code_bytes: Vec<u8> = bytes(&weights)
+            .into_iter()
+            .take(count * blocks * block / 2)
+            .collect();
+        let scale_width = if format == "0" { 2 } else { 4 };
+        let scale_bytes: Vec<u8> = bytes(&scales)
+            .into_iter()
+            .take(count * blocks * scale_width)
+            .collect();
+        let zero_bytes: Vec<u8> = bytes(&zeros)
+            .into_iter()
+            .take(count * blocks.div_ceil(2))
+            .collect();
+        let matrix = Q4Matrix {
+            codes: &code_bytes,
+            scales: if format == "0" {
+                Q4Scales::F16(&scale_bytes)
+            } else {
+                Q4Scales::F32(&scale_bytes)
+            },
+            zeros: if packed {
+                Q4Zeros::Packed(&zero_bytes)
+            } else {
+                Q4Zeros::Eight
+            },
+            rows: count,
+            columns,
+            block,
+        };
+        let input: Vec<u32> = input.iter().map(|&x| x as u32).collect();
+        let rust: Vec<u64> = hologram_ai_exact::q4_product_with(&input, &matrix, scheme)
+            .expect("a product within bounds")
+            .into_iter()
+            .map(u64::from)
+            .collect();
+        if rust != expected {
+            wrong.push(format!("{name}: q4_product_with gives {rust:?}"));
+        }
+        rows += 1;
+    }
+    assert!(
+        wrong.is_empty(),
+        "crates/exact's q4 product disagrees with the stage:\n{}",
+        wrong.join("\n")
+    );
+    assert!(rows >= 3, "three products are evaluated, found {rows}");
+}
+
+/// `KN-96`: A layer's norm is defined in LexLean, not Rust: Engine.Stage.Norm::normRow puts each binary32 value on units of 2^-16 by KN-90's entry, takes KN-85's RMS norm with unit weights, and multiplies each result by its f16 or binary32 norm weight exactly and rounds once by KN-62's Binary32::round, refusing a row whose root is 0, as cpu-decode's norm does; Lean proves every output is a word and a row gives one word a value, and evaluates rows that the kernel test replays through crates/exact's rms_norm and round_exact
+#[test]
+fn kernel_kn_96() {
+    use hologram_ai_exact::{Dense, Dyadic};
+    assert_proofs_are_gated();
+    let proofs = model("app/src/Proofs/StageNorm.lex.tex");
+    for name in ["norm_word_is_word", "norm_count"] {
+        assert!(
+            proofs.contains(&format!("\n  name: {name},\n")),
+            "{name} is the stage's guarantee"
+        );
+    }
+    let decoder = std::fs::read_to_string(root().join("crates/cpu-decode/src/lib.rs"))
+        .expect("cpu-decode's source");
+    for line in [
+        "i64::try_from(shift_even(d.mantissa, d.exponent + 16))",
+        "let ones = vec![1i64 << 16; fixed.len()];",
+        "let normalised = exact::rms_norm(&fixed, &ones, epsilon).ok_or(DecodeError::NormRefused)?;",
+        "i128::from(n) * g.mantissa,",
+        "g.exponent - 16,",
+    ] {
+        assert!(decoder.contains(line), "cpu-decode's norm changed: {line}");
+    }
+    let shift_even = |value: i128, shift: i32| -> i128 {
+        if shift >= 0 {
+            return value
+                .checked_shl(shift.unsigned_abs())
+                .unwrap_or(if value < 0 { i128::MIN } else { i128::MAX });
+        }
+        let by = shift.unsigned_abs();
+        if by >= 127 {
+            return 0;
+        }
+        let magnitude = value.unsigned_abs();
+        let (whole, rest, half) = (
+            magnitude >> by,
+            magnitude & ((1u128 << by) - 1),
+            1u128 << (by - 1),
+        );
+        let up = rest > half || (rest == half && whole & 1 == 1);
+        let rounded = (whole + u128::from(up)) as i128;
+        if value < 0 {
+            -rounded
+        } else {
+            rounded
+        }
+    };
+    let mut wrong = Vec::new();
+    let mut rows = 0;
+    while proofs.contains(&format!("\n  name: norm_row_{rows},\n")) {
+        let name = format!("norm_row_{rows}");
+        let found = declaration(&proofs, &name);
+        assert!(
+            found.contains("proof: reflexivity{}") && found.contains("axioms: []"),
+            "{name} must be evaluated by Lean:\n{found}"
+        );
+        let statement = found
+            .split("statement: ((Engine.Stage.Norm::normRow ")
+            .nth(1)
+            .expect("an evaluation of normRow");
+        let (xs, rest) = joined_list(statement);
+        let (format, rest) = rest.trim_start().split_once(' ').expect("a format");
+        let (weights, rest) = joined_list(rest.trim_start());
+        let (sizes, rest) = rest
+            .trim_start()
+            .split_once(')')
+            .expect("count and epsilon");
+        let s: Vec<u64> = sizes
+            .split_whitespace()
+            .map(|x| x.parse().expect("a number"))
+            .collect();
+        let (count, epsilon) = (s[0] as usize, s[1]);
+        let expected = cons_list(rest.trim_start().strip_prefix("= ").expect("an equation")).0;
+        let fixed: Vec<i64> = xs
+            .iter()
+            .map(|&b| {
+                let d = Dyadic::from_binary32(b as u32).expect("finite");
+                i64::try_from(shift_even(d.mantissa, d.exponent + 16)).expect("within i64")
+            })
+            .collect();
+        let ones = vec![1i64 << 16; count];
+        let bytes: Vec<u8> = weights
+            .iter()
+            .flat_map(|&w| (w as u32).to_le_bytes())
+            .collect();
+        let table = if format == "0" {
+            Dense::F16(&bytes)
+        } else {
+            Dense::F32(&bytes)
+        };
+        let rust: Vec<u64> = match hologram_ai_exact::rms_norm(&fixed, &ones, epsilon) {
+            None => Vec::new(),
+            Some(normalised) => normalised
+                .iter()
+                .enumerate()
+                .map(|(i, &n)| {
+                    let g = table.at(i).expect("a finite weight");
+                    u64::from(hologram_ai_exact::round_exact(
+                        i128::from(n) * g.mantissa,
+                        g.exponent - 16,
+                    ))
+                })
+                .collect(),
+        };
+        if rust != expected {
+            wrong.push(format!("{name}: cpu-decode's norm gives {rust:?}"));
+        }
+        rows += 1;
+    }
+    assert!(
+        wrong.is_empty(),
+        "cpu-decode's norm disagrees with the stage:\n{}",
+        wrong.join("\n")
+    );
+    assert!(rows >= 3, "three rows are evaluated, found {rows}");
+}
+
+/// `KN-97`: The decode step is defined in LexLean over the stages, not Rust: Engine.Stage.Decode::stepFed embeds a token by KN-91, runs each layer of Engine.Stage.Layer (KN-96's norm, KN-93's q4 products, KN-89's biases, KN-96's query and key norms where Qwen3 has them, KN-88's rotation, KN-62's attention over the layer's growing key and value cache, KN-89's residuals and KN-90's gated feed-forward), and sessionStep carries it on KN-45's counters, a prompt chunk feeding its tokens and a generate request feeding KN-55's greedy token of KN-92's tied head after the final norm; Lean proves a step advances the position by one and a chunk by its length, and on two one-layer fixtures of width 32 with two query heads over one key head, Qwen3's fused export with query and key norms and Qwen2.5's decomposed export with biases and halves, evaluates the logits after a two-token prompt, which kernel_kn_97 replays equal through cpu-decode's step; equality on the real models rests on the per-stage gates and row 15's CPU and GPU gate, not on this evaluation
+#[test]
+fn kernel_kn_97() {
+    use hologram_ai_cpu_decode as decode;
+    use hologram_ai_exact::{Dense, Q4Scales, Q4Zeros};
+    use hologram_ai_onnx_preflight::stream::{Data, Event, Stream};
+    assert_proofs_are_gated();
+    let proofs = model("app/src/Proofs/StageDecode.lex.tex");
+    for name in ["feed_cut", "feed_position", "step_advances_one"] {
+        assert!(
+            proofs.contains(&format!("\n  name: {name},\n")),
+            "{name} is the step's guarantee"
+        );
+    }
+    // The fixtures: forward-fixture.mjs's one-layer models of width 32, two
+    // query heads over one key and value head. `step` is Qwen3's fused export
+    // with query and key norms and binary32 vectors; `step-qwen2` is Qwen2.5's
+    // decomposed export with query, key and value biases and half vectors.
+    let mut rows = 0;
+    let mut wrong = Vec::new();
+    for (family, name, fused) in [
+        ("step", "qwen3Model", true),
+        ("step-qwen2", "qwen2Model", false),
+    ] {
+        let ran = std::process::Command::new("node")
+            .arg(root().join("crates/conformance/tests/gpu/forward-fixture.mjs"))
+            .arg(root())
+            .arg(family)
+            .output()
+            .expect("node runs");
+        assert!(ran.status.success(), "forward-fixture.mjs failed");
+        let out: serde_json::Value = serde_json::from_slice(ran.stdout.trim_ascii_end())
+            .expect("forward-fixture.mjs prints JSON");
+        let hex = out["graph"].as_str().expect("the graph");
+        let graph: Vec<u8> = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).expect("hex"))
+            .collect();
+        let mut stream = Stream::new();
+        let (mut nodes, mut initializers) = (Vec::new(), std::collections::BTreeMap::new());
+        while (stream.position() as usize) < graph.len() {
+            let at = stream.position() as usize;
+            for event in stream.feed(&graph[at..]).expect("the graph reads") {
+                match event {
+                    Event::Node(node) => nodes.push(node),
+                    Event::Tensor(t) => {
+                        if let Data::Inline { offset, length } = t.data {
+                            let bytes = &graph[offset as usize..(offset + length) as usize];
+                            initializers.insert(
+                                t.name,
+                                decode::Initializer {
+                                    data_type: t.data_type,
+                                    bytes,
+                                },
+                            );
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let c = &out["config"];
+        let number = |key: &str| c[key].as_f64().expect("a number");
+        let (heads, kv_heads, head_dim) = (
+            number("num_attention_heads") as usize,
+            number("num_key_value_heads") as usize,
+            number("head_dim") as usize,
+        );
+        let theta = number("rope_theta") as u64;
+        let eps = (number("rms_norm_eps") as f32).to_bits();
+        let config = decode::Config {
+            heads,
+            kv_heads,
+            rope_theta: theta,
+            rms_norm_eps: eps,
+            scaling: hologram_ai_exact::RopeScaling::None,
+        };
+        let read = decode::read(&nodes, &initializers, config).expect("the model reads");
+        let dims = read.dims;
+        assert_eq!(dims.layers, 1, "the fixture is one layer");
+        // The same model as LexLean text: every byte as little-endian words.
+        let words = |bytes: &[u8]| -> Vec<u64> {
+            bytes
+                .chunks(4)
+                .map(|c| {
+                    let mut w = [0u8; 4];
+                    w[..c.len()].copy_from_slice(c);
+                    u64::from(u32::from_le_bytes(w))
+                })
+                .collect()
+        };
+        let list = |xs: &[u64]| -> String {
+            let chunks: Vec<&[u64]> = if xs.is_empty() {
+                vec![&[]]
+            } else {
+                xs.chunks(16).collect()
+            };
+            let cons = |c: &[u64]| {
+                c.iter().rev().fold("(nil Nat)".to_string(), |tail, x| {
+                    format!("(cons {x} {tail})")
+                })
+            };
+            chunks[..chunks.len() - 1]
+                .iter()
+                .rev()
+                .fold(cons(chunks[chunks.len() - 1]), |tail, c| {
+                    format!("(Engine.Word::joined {} {tail})", cons(c))
+                })
+        };
+        let vector = |name: &str| -> (u64, String) {
+            let node = nodes
+                .iter()
+                .find(|n| n.name == name)
+                .unwrap_or_else(|| panic!("{name} is in the graph"));
+            let w = node
+                .inputs
+                .iter()
+                .find_map(|i| initializers.get(i))
+                .expect("its weights");
+            (u64::from(w.data_type != 10), list(&words(w.bytes)))
+        };
+        let matrix = |which: decode::Product| -> String {
+            let decode::Slice::Q4(m) = read.slice(which, 0..read.height(which)) else {
+                panic!("{which:?} is a q4 matrix")
+            };
+            let (format, scales) = match m.scales {
+                Q4Scales::F16(b) => (0, words(b)),
+                Q4Scales::F32(b) => (1, words(b)),
+            };
+            let (packed, zeros) = match m.zeros {
+                Q4Zeros::Eight => (0, Vec::new()),
+                Q4Zeros::Packed(b) => (1, words(b)),
+            };
+            format!(
+            "(record Engine.Stage.Layer::Matrix {{weights := {}, zeros := {}, packed := {packed}, format := {format}, scales := {}, rows := {}, columns := {}, block := {}}})",
+            list(&words(m.codes)),
+            list(&zeros),
+            list(&scales),
+            m.rows,
+            m.columns,
+            m.block
+        )
+        };
+        let (dense, input_norm) = vector(if fused {
+            "/model/layers.0/input_layernorm/LayerNorm"
+        } else {
+            "/model/layers.0/input_layernorm/Mul_1"
+        });
+        let (_, post_norm) = vector(if fused {
+            "/model/layers.0/post_attention_layernorm/SkipLayerNorm"
+        } else {
+            "/model/layers.0/post_attention_layernorm/Mul_1"
+        });
+        let (_, final_norm) = vector(if fused {
+            "/model/layers.1/final_norm_layernorm/SkipLayerNorm"
+        } else {
+            "/model/norm/Mul_1"
+        });
+        let nil = "(nil Nat)".to_string();
+        let (head_normed, query_norm, key_norm) = if fused {
+            let q = vector("/model/layers.0/attn/q_norm/SimplifiedLayerNormalization").1;
+            (
+                1,
+                q,
+                vector("/model/layers.0/attn/k_norm/SimplifiedLayerNormalization").1,
+            )
+        } else {
+            (0, nil.clone(), nil.clone())
+        };
+        let (biased, query_bias, key_bias, value_bias) = if fused {
+            (0, nil.clone(), nil.clone(), nil)
+        } else {
+            let bias = |p: &str| vector(&format!("/model/layers.0/self_attn/{p}_proj/Add")).1;
+            (1, bias("q"), bias("k"), bias("v"))
+        };
+        let decode::Slice::Head { weights, .. } = read.slice(decode::Product::Head, 0..dims.vocab)
+        else {
+            panic!("the head reads the embedding")
+        };
+        let (embed_format, embedding) = match weights {
+            Dense::F16(b) => (0, words(b)),
+            Dense::F32(b) => (1, words(b)),
+            Dense::Bf16(_) => panic!("the fixture has no bf16"),
+        };
+        let d = hologram_ai_exact::Dyadic::from_binary32(eps).expect("a finite epsilon");
+        // units32 in cpu-decode: units of 2^-32, rounded half to even.
+        let by = (-(d.exponent + 32)) as u32;
+        let (whole, rest) = (d.mantissa >> by, d.mantissa & ((1i128 << by) - 1));
+        let half = 1i128 << (by - 1);
+        let epsilon = whole + i128::from(rest > half || (rest == half && whole & 1 == 1));
+        let integer_root = hologram_ai_exact::integer_root((1u128 << 80) / head_dim as u128);
+        let frequencies: Vec<u64> = hologram_ai_exact::rope_frequencies(
+            head_dim as u32,
+            theta,
+            hologram_ai_exact::RopeScaling::None,
+        )
+        .expect("the frequencies");
+        let layer = format!(
+        "(record Engine.Stage.Layer::Weights {{dense := {dense}, inputNorm := {input_norm}, query := {}, key := {}, value := {}, biased := {biased}, queryBias := {query_bias}, keyBias := {key_bias}, valueBias := {value_bias}, headNormed := {head_normed}, queryNorm := {query_norm}, keyNorm := {key_norm}, output := {}, postNorm := {post_norm}, gate := {}, up := {}, down := {}}})",
+        matrix(decode::Product::Query(0)),
+        matrix(decode::Product::Key(0)),
+        matrix(decode::Product::Value(0)),
+        matrix(decode::Product::Output(0)),
+        matrix(decode::Product::Gate(0)),
+        matrix(decode::Product::Up(0)),
+        matrix(decode::Product::Down(0)),
+    );
+        let text = format!(
+        "(record Engine.Stage.Decode::Model {{shape := (record Engine.Stage.Layer::Shape {{hidden := {}, heads := {heads}, kvHeads := {kv_heads}, headDim := {head_dim}, ff := {}, epsilon := {epsilon}, root := {integer_root}, frequencies := {}}}), vocab := {}, dense := {embed_format}, embedding := {}, layers := (cons {layer} (nil Engine.Stage.Layer::Weights)), finalNorm := {final_norm}}})",
+        dims.hidden,
+        dims.ff,
+        list(&frequencies),
+        dims.vocab,
+        list(&embedding),
+    );
+        let squeeze = |s: &str| s.split_whitespace().collect::<String>();
+        let defined = declaration(&proofs, name);
+        if !squeeze(defined).contains(&squeeze(&format!("body: {text}"))) {
+            wrong.push(format!(
+                "{name} must be the {family} fixture as cpu-decode reads it:
+body: {text}"
+            ));
+            continue;
+        }
+        // Each evaluated row on this model: the logits after a prompt, Lean's
+        // and cpu-decode's.
+        let mut at = 0;
+        while proofs.contains(&format!(
+            "
+  name: decode_row_{at},
+"
+        )) {
+            let row = format!("decode_row_{at}");
+            at += 1;
+            let found = declaration(&proofs, &row);
+            let Some(statement) = found
+            .split(&format!("statement: ((Engine.Stage.Decode::logits ({name}) (Engine.Stage.Decode::feed ({name}) (Engine.Stage.Decode::fresh) "))
+            .nth(1)
+        else {
+            continue;
+        };
+            assert!(
+                found.contains("proof: reflexivity{}") && found.contains("axioms: []"),
+                "{row} must be evaluated by Lean:
+{found}"
+            );
+            let (prompt, rest) = cons_list(statement);
+            let expected = cons_list(rest.strip_prefix(")) = ").expect("an equation")).0;
+            let mut session = decode::Session::new(&read);
+            let mut logits = Vec::new();
+            for &token in &prompt {
+                logits = decode::step(&read, &mut session, token as u32).expect("the prompt steps");
+            }
+            let rust: Vec<u64> = logits.into_iter().map(u64::from).collect();
+            if rust != expected {
+                wrong.push(format!("{row}: cpu-decode's step gives {rust:?}"));
+            }
+            rows += 1;
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "cpu-decode's step disagrees with the stage:
+{}",
+        wrong.join(
+            "
+"
+        )
+    );
+    assert!(rows >= 2, "a step is evaluated on each model, found {rows}");
+}
+
+/// `KN-98`: A prompt streams into the decode step in chunks of any size: Lean proves, for every model, every state and every split of the tokens, that Engine.Stage.Decode::feed of one chunk then the next gives the state feed of the two joined gives, every layer's keys and values, the last row and the position the same (feed_cut), by induction and never at a fixture
+#[test]
+fn kernel_kn_98() {
+    assert_proofs_are_gated();
+    let proofs = model("app/src/Proofs/StageDecode.lex.tex");
+    let found = declaration(&proofs, "feed_cut");
+    for part in [
+        "parameters: [
+    m : Engine.Stage.Decode::Model,
+    early : (List Nat),
+    fed : Engine.Stage.Decode::Fed,
+    later : (List Nat)
+  ],",
+        "statement: ((Engine.Stage.Decode::feed m (Engine.Stage.Decode::feed m fed early) later) = (Engine.Stage.Decode::feed m fed (Engine.Word::joined early later))),",
+        "proof: induction{",
+        "scrutinee: early",
+    ] {
+        assert!(found.contains(part), "feed_cut must hold for every model and split: {part}
+{found}");
+    }
+    assert!(
+        !found.contains("reflexivity"),
+        "feed_cut is proved, not evaluated:
+{found}"
+    );
+    let decode = model("app/src/Engine/Stage/Decode.lex.tex");
+    assert!(
+        declaration(&decode, "feed")
+            .contains("| List.cons token rest => (feed m (stepFed m fed token) rest)),"),
+        "feed is the step folded over the tokens"
+    );
+}
+
+/// `KN-99`: A model's pages stream into the decode step in chunks of any size and are admitted inside it: Engine.Stage.DecodeSession::guestStep feeds each page chunk into KN-60's BLAKE3 stream while the session admits, and admits a page only when the streamed digest is the one the request names, its phase then exactly KN-45's sessionPhase; for every model and state, two page chunks hash as the two joined (by KN-60's stream_cut), a chunk keeps an admitting session admitting, a page whose digest differs or whose address is not BLAKE3 fails the session, and the session is ready only with every page of the manifest; and a 64-byte page in chunks of 30 and 34 is admitted under BLAKE3's published digest and refused under it with one bit changed
+#[test]
+fn kernel_kn_99() {
+    assert_proofs_are_gated();
+    let proofs = model("app/src/Proofs/StageDecodeSession.lex.tex");
+    for name in [
+        "page_chunks_compose",
+        "page_chunk_keeps_admitting",
+        "guest_refuses_unnamed_pages",
+        "guest_refuses_other_hashes",
+        "guest_ready_only_with_every_page",
+        "guest_admits_as_the_session",
+    ] {
+        assert!(
+            proofs.contains(&format!(
+                "
+  name: {name},
+"
+            )),
+            "{name} is the step's guarantee"
+        );
+    }
+    assert!(
+        declaration(&proofs, "page_chunks_compose").contains("Proofs.Stream::stream_cut"),
+        "page chunks compose by KN-60's stream_cut, not a second proof of it"
+    );
+    assert!(
+        declaration(&proofs, "guest_admits_as_the_session")
+            .contains("(Engine.Session::sessionPhase "),
+        "an admitted page's phase is KN-45's"
+    );
+    // The page's digest: KN-60's evaluated BLAKE3 vector for the same 64
+    // bytes, as eight little-endian words.
+    let stream = model("app/src/Proofs/Stream.lex.tex");
+    let hex = stream
+        .split("(Engine.Stream::pattern 0 64)))) = 0x")
+        .nth(1)
+        .and_then(|rest| rest.get(..128))
+        .expect("KN-60 evaluates the 64-byte official vector");
+    let ascii: Vec<u8> = (0..128)
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).expect("hex"))
+        .collect();
+    let bytes: Vec<u8> = (0..64)
+        .step_by(2)
+        .map(|i| {
+            u8::from_str_radix(std::str::from_utf8(&ascii[i..i + 2]).expect("ascii"), 16)
+                .expect("a hex digit pair")
+        })
+        .collect();
+    let digest = |words: &[u32]| {
+        let fields: Vec<String> = words
+            .iter()
+            .enumerate()
+            .map(|(i, w)| format!("h{i} := ({w} : UInt32)"))
+            .collect();
+        format!("(record Engine.Blake3::Digest {{{}}})", fields.join(", "))
+    };
+    let words: Vec<u32> = bytes
+        .chunks(4)
+        .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .collect();
+    let mut flipped = words.clone();
+    flipped[0] ^= 1;
+    let squeeze = |s: &str| s.split_whitespace().collect::<String>();
+    for (row, named, expected) in [
+        ("page_row_0", digest(&words), "run) admitted) = 1)"),
+        ("page_row_1", digest(&flipped), "run) phase) = 5)"),
+    ] {
+        let found = declaration(&proofs, row);
+        assert!(
+            found.contains("proof: reflexivity{}"),
+            "{row} must be evaluated by Lean:
+{found}"
+        );
+        assert!(
+            squeeze(found).contains(&squeeze(&format!("(pageThenAdmit {named}) {expected}"))),
+            "{row} must name the page by {named}:
+{found}"
+        );
+    }
+    let then = declaration(&proofs, "pageThenAdmit");
+    for part in [
+        "(Engine.Stream::pattern 0 30)",
+        "(Engine.Stream::pattern 30 34)",
+        "2 1651269995 25907 58 1",
+    ] {
+        assert!(
+            then.contains(part),
+            "the page is 64 bytes in two chunks, then admitted: {part}"
+        );
+    }
+}
+
+/// `KN-100`: The residual stream's add runs on WebGPU in integers only, as a kernel defined in LexLean: residualAdd adds two binary32 words exactly and rounds the sum once to nearest even, zero as +0, past the largest finite as infinity, as Engine.Stage.Residual's addWord does; decision 48 prints it as kernel 7, Lean checks the guest prints it exactly as renderKernel does, and Lean runs it over eight fixture pairs (a plain sum, a cancellation to +0, a tie to even, subnormals, an overflow, a sign change, -0 plus 0 and a one-ulp cancellation) and gets Engine.Stage.Residual's addFrom of them, evaluated at those fixtures and not for every input
+#[test]
+fn kernel_kn_100() {
+    assert_proofs_are_gated();
+    assert_pinned(
+        &model("app/src/Proofs/GpuResidual.lex.tex"),
+        "residual_add_matches_stage",
+        "((Engine.Gpu::nthBuffer (project (Engine.GpuRun::runAll 60 (fun (m : Engine.Gpu::Machine) (e : Engine.Gpu::Expr) => (Engine.Gpu::eval m e)) 8 (Engine.Gpu::residualMachine (cons 1065353216 (cons 1065353216 (cons 1258291200 (cons 1 (cons 2139095039 (cons 3226013659 (cons 2147483648 (cons 1065353217 (nil Nat))))))))) (cons 1065353216 (cons 3212836864 (cons 1056964608 (cons 1 (cons 2139095039 (cons 1065353216 (cons 0 (cons 3212836864 (nil Nat)))))))))) (Engine.Gpu::residualAdd)) buffers) 2) = (Engine.Stage.Residual::addFrom (cons 1065353216 (cons 1065353216 (cons 1258291200 (cons 1 (cons 2139095039 (cons 3226013659 (cons 2147483648 (cons 1065353217 (nil Nat))))))))) (cons 1065353216 (cons 3212836864 (cons 1056964608 (cons 1 (cons 2139095039 (cons 1065353216 (cons 0 (cons 3212836864 (nil Nat))))))))) 0 8))",
+        "",
+    );
+    assert_pinned(
+        &model("app/src/Proofs/GpuCodeResidual.lex.tex"),
+        "residual_add_code_prints_tree",
+        "((Engine.Code::renderKernelC 3 23 (record Engine.Code::Pieces {p0 := (Engine.Code::residualAddCode0), p1 := (Engine.Code::residualAddCode1), p2 := (Engine.Code::residualAddCode2), p3 := (Engine.Code::residualAddCode3), p4 := (Engine.Code::residualAddCode4), p5 := (Engine.Code::residualAddCode5), p6 := (Engine.Code::residualAddCode6), p7 := (Engine.Code::residualAddCode7), p8 := (Engine.Code::residualAddCode8), p9 := (Engine.Code::residualAddCode9), p10 := (Engine.Code::residualAddCode10), p11 := (Engine.Code::residualAddCode11), p12 := (Engine.Code::residualAddCode12), p13 := (Engine.Code::residualAddCode13), p14 := (Engine.Code::residualAddCode14), p15 := (Engine.Code::residualAddCode15), p16 := (Engine.Code::residualAddCode16), p17 := (Engine.Code::residualAddCode17), p18 := (Engine.Code::residualAddCode18), p19 := (Engine.Code::residualAddCode19), p20 := (Engine.Code::residualAddCode20), p21 := (Engine.Code::residualAddCode21), p22 := (Engine.Code::residualAddCode22), p23 := 0x, p24 := 0x, p25 := 0x, p26 := 0x, p27 := 0x, p28 := 0x, p29 := 0x, p30 := 0x, p31 := 0x}) 0x) = (Engine.Gpu::renderKernel 3 23 (Engine.Gpu::residualAdd)))",
+        "Quot.sound, propext",
+    );
+    let gpu = model("app/src/Engine/Gpu.lex.tex");
+    let found = declaration(&gpu, "residualAdd");
+    assert!(
+        found.contains("parameters: []") && found.contains("result: Stmt"),
+        "residualAdd must be one kernel tree:\n{found}"
+    );
+    let render = model("app/src/Kernel/Render.lex.tex");
+    let render = declaration(&render, "renderText");
+    assert!(
+        render.contains("(Engine.Code::renderKernelC 3 23 (record Engine.Code::Pieces {p0 := (Engine.Code::residualAddCode0)"),
+        "decision 48 must print the residual add's checked code as kernel 7:\n{render}"
+    );
+    let claims: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(root().join("crates/conformance/tests/kernel/claims/048.json"))
+            .expect("the claims the crates make of the kernel"),
+    )
+    .expect("048.json is JSON");
+    let mut text = String::new();
+    for piece in 0u8.. {
+        let request: String = [48u8, 7, 0, piece, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let answer = claims["claims"]
+            .as_array()
+            .expect("a list of claims")
+            .iter()
+            .find(|one| one["request"].as_str() == Some(request.as_str()))
+            .and_then(|one| one["answer"].as_str())
+            .unwrap_or_else(|| panic!("no claim for decision 48's {request}"));
+        if answer.is_empty() {
+            break;
+        }
+        text.push_str(answer);
+    }
+    assert!(
+        !text.is_empty() && !text.contains("f32") && !text.contains("f16"),
+        "the residual add must be integers only:\n{text}"
+    );
+    assert_claimed(
+        48,
+        &[
+            (
+                vec![48, 7, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                "invalid request",
+            ),
+            (
+                vec![48, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0],
+                "invalid request",
+            ),
+        ],
+    );
+}
+
+/// `KN-101`: The q4 group sums kernel is printed once for every shape: decision 48's kind 8 prints q4GroupSumsShaped, kind 1's tree with units and the row's codes read from a fifth buffer rather than written into the text, and Lean checks that the guest prints it exactly as renderKernel does, so the printer is proved for every units and width; the page reads it once and passes each product's shape in that buffer; Lean runs it at the fixture machine with shapes 2 by 64, 0 by 0 and 2 by 0 and gets kind 1's words for each, evaluated at those shapes and not for every input; kind 1's answers are unchanged
+#[test]
+fn kernel_kn_101() {
+    assert_proofs_are_gated();
+    assert_pinned(
+        &model("app/src/Proofs/GpuCodeShaped.lex.tex"),
+        "q4_shaped_code_prints_tree",
+        "((Engine.Code::renderKernelC 5 7 (record Engine.Code::Pieces {p0 := (Engine.Code::q4GroupSumsShapedCode0), p1 := (Engine.Code::q4GroupSumsShapedCode1), p2 := (Engine.Code::q4GroupSumsShapedCode2), p3 := (Engine.Code::q4GroupSumsShapedCode3), p4 := (Engine.Code::q4GroupSumsShapedCode4), p5 := 0x, p6 := 0x, p7 := 0x, p8 := 0x, p9 := 0x, p10 := 0x, p11 := 0x, p12 := 0x, p13 := 0x, p14 := 0x, p15 := 0x, p16 := 0x, p17 := 0x, p18 := 0x, p19 := 0x, p20 := 0x, p21 := 0x, p22 := 0x, p23 := 0x, p24 := 0x, p25 := 0x, p26 := 0x, p27 := 0x, p28 := 0x, p29 := 0x, p30 := 0x, p31 := 0x}) 0x) = (Engine.Gpu::renderKernel 5 7 (Engine.Gpu::q4GroupSumsShaped)))",
+        "Quot.sound, propext",
+    );
+    assert_pinned(
+        &model("app/src/Proofs/GpuQ4Shaped.lex.tex"),
+        "q4_shaped_is_literal_2_64",
+        "((Engine.Gpu::nthBuffer (project (Engine.GpuRun::runAll 100 (fun (m : Engine.Gpu::Machine) (e : Engine.Gpu::Expr) => (Engine.Gpu::eval m e)) 2 (Engine.Gpu::shapedMachine (Engine.Gpu::fixtureMachine 0) 2 64) (Engine.Gpu::q4GroupSumsShaped)) buffers) 3) = (Engine.Gpu::nthBuffer (project (Engine.GpuRun::runAll 100 (fun (m : Engine.Gpu::Machine) (e : Engine.Gpu::Expr) => (Engine.Gpu::eval m e)) 2 (Engine.Gpu::fixtureMachine 0) (Engine.Gpu::q4GroupSums 2 64 0 false)) buffers) 3))",
+        "",
+    );
+    assert_pinned(
+        &model("app/src/Proofs/GpuQ4ShapedZero.lex.tex"),
+        "q4_shaped_is_literal_0_0",
+        "((Engine.Gpu::nthBuffer (project (Engine.GpuRun::runAll 100 (fun (m : Engine.Gpu::Machine) (e : Engine.Gpu::Expr) => (Engine.Gpu::eval m e)) 2 (Engine.Gpu::shapedMachine (Engine.Gpu::fixtureMachine 0) 0 0) (Engine.Gpu::q4GroupSumsShaped)) buffers) 3) = (Engine.Gpu::nthBuffer (project (Engine.GpuRun::runAll 100 (fun (m : Engine.Gpu::Machine) (e : Engine.Gpu::Expr) => (Engine.Gpu::eval m e)) 2 (Engine.Gpu::fixtureMachine 0) (Engine.Gpu::q4GroupSums 0 0 0 false)) buffers) 3))",
+        "",
+    );
+    assert_pinned(
+        &model("app/src/Proofs/GpuQ4ShapedNoWidth.lex.tex"),
+        "q4_shaped_is_literal_2_0",
+        "((Engine.Gpu::nthBuffer (project (Engine.GpuRun::runAll 100 (fun (m : Engine.Gpu::Machine) (e : Engine.Gpu::Expr) => (Engine.Gpu::eval m e)) 2 (Engine.Gpu::shapedMachine (Engine.Gpu::fixtureMachine 0) 2 0) (Engine.Gpu::q4GroupSumsShaped)) buffers) 3) = (Engine.Gpu::nthBuffer (project (Engine.GpuRun::runAll 100 (fun (m : Engine.Gpu::Machine) (e : Engine.Gpu::Expr) => (Engine.Gpu::eval m e)) 2 (Engine.Gpu::fixtureMachine 0) (Engine.Gpu::q4GroupSums 2 0 0 false)) buffers) 3))",
+        "",
+    );
+    let render = model("app/src/Kernel/Render.lex.tex");
+    let render = declaration(&render, "renderText");
+    assert!(
+        render.contains("(if ((Kernel.Wire::fieldAt value 1 1) =? 8) then (Engine.Code::renderKernelC 5 7 (record Engine.Code::Pieces {p0 := (Engine.Code::q4GroupSumsShapedCode0)"),
+        "decision 48 must print the shaped group sums as kernel 8:\n{render}"
+    );
+    let claims: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(root().join("crates/conformance/tests/kernel/claims/048.json"))
+            .expect("the claims the crates make of the kernel"),
+    )
+    .expect("048.json is JSON");
+    let text_of = |kind: u8, units: u8, width: [u8; 2]| {
+        let mut text = String::new();
+        for piece in 0u8.. {
+            let request: String = [
+                48u8, kind, 0, piece, 0, 0, 0, units, 0, 0, width[0], width[1], 0, 0, 0, 0, 0,
+            ]
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+            let answer = claims["claims"]
+                .as_array()
+                .expect("a list of claims")
+                .iter()
+                .find(|one| one["request"].as_str() == Some(request.as_str()))
+                .and_then(|one| one["answer"].as_str())
+                .unwrap_or_else(|| panic!("no claim for decision 48's {request}"));
+            if answer.is_empty() {
+                break;
+            }
+            text.push_str(answer);
+        }
+        text
+    };
+    let shaped = text_of(8, 0, [0, 0]);
+    assert!(
+        shaped.contains("rd4(0u)") && shaped.contains("rd4(1u)") && !shaped.contains("128u"),
+        "kind 8 must read its shape from buffer 4, not print it:\n{shaped}"
+    );
+    assert!(
+        !shaped.contains("f32") && !shaped.contains("f16") && !shaped.contains("override units"),
+        "kind 8 must be integers only, its shape a runtime read:\n{shaped}"
+    );
+    // Kind 1's answer is unchanged: still the 128-code text with its width written in.
+    assert!(
+        text_of(1, 4, [0, 128]).contains("128u"),
+        "kind 1 must still print its shape"
+    );
+    assert_claimed(
+        48,
+        &[
+            (
+                vec![48, 8, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                "invalid request",
+            ),
+            (
+                vec![48, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 128, 0, 0, 0, 0, 0],
+                "invalid request",
+            ),
+            (
+                vec![48, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                "invalid request",
+            ),
+        ],
+    );
+    let page = std::fs::read_to_string(root().join("site/app/engine/integer-gpu.mjs"))
+        .expect("the page's WebGPU worker");
+    assert!(
+        page.contains("sums: await printed(8, 0, 0)") && !page.contains("printed(1,"),
+        "the page must read kind 8 once and no longer kind 1"
+    );
 }

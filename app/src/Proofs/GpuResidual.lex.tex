@@ -1,0 +1,26 @@
+\begin{lexlean}{Proofs.GpuResidual}
+\useglossary{lexlean.std.bool@1.2.0}
+\useglossary{lexlean.std.nat@1.2.0}
+\useglossary{prism.arch@1.0.0}
+\importmodule{Engine.Gpu}
+\importmodule{Engine.GpuRun}
+\importmodule{Engine.Stage.Residual}
+\title{Bounded byte buffer}
+\begin{semanticmodule}
+theorem{
+  name: residual_add_matches_stage,
+  parameters: [],
+  statement: ((Engine.Gpu::nthBuffer (project (Engine.GpuRun::runAll 60 (fun (m : Engine.Gpu::Machine) (e : Engine.Gpu::Expr) => (Engine.Gpu::eval m e)) 8 (Engine.Gpu::residualMachine (cons 1065353216 (cons 1065353216 (cons 1258291200 (cons 1 (cons 2139095039 (cons 3226013659 (cons 2147483648 (cons 1065353217 (nil Nat))))))))) (cons 1065353216 (cons 3212836864 (cons 1056964608 (cons 1 (cons 2139095039 (cons 1065353216 (cons 0 (cons 3212836864 (nil Nat)))))))))) (Engine.Gpu::residualAdd)) buffers) 2) = (Engine.Stage.Residual::addFrom (cons 1065353216 (cons 1065353216 (cons 1258291200 (cons 1 (cons 2139095039 (cons 3226013659 (cons 2147483648 (cons 1065353217 (nil Nat))))))))) (cons 1065353216 (cons 3212836864 (cons 1056964608 (cons 1 (cons 2139095039 (cons 1065353216 (cons 0 (cons 3212836864 (nil Nat))))))))) 0 8)),
+  proof: reflexivity{},
+  axioms: []
+}
+
+theorem{
+  name: residual_add_fixture_words,
+  parameters: [],
+  statement: ((Engine.Gpu::nthBuffer (project (Engine.GpuRun::runAll 60 (fun (m : Engine.Gpu::Machine) (e : Engine.Gpu::Expr) => (Engine.Gpu::eval m e)) 8 (Engine.Gpu::residualMachine (cons 1065353216 (cons 1065353216 (cons 1258291200 (cons 1 (cons 2139095039 (cons 3226013659 (cons 2147483648 (cons 1065353217 (nil Nat))))))))) (cons 1065353216 (cons 3212836864 (cons 1056964608 (cons 1 (cons 2139095039 (cons 1065353216 (cons 0 (cons 3212836864 (nil Nat)))))))))) (Engine.Gpu::residualAdd)) buffers) 2) = (cons 1073741824 (cons 0 (cons 1258291200 (cons 2 (cons 2139095040 (cons 3221819355 (cons 0 (cons 872415232 (nil Nat)))))))))),
+  proof: reflexivity{},
+  axioms: []
+}
+\end{semanticmodule}
+\end{lexlean}
