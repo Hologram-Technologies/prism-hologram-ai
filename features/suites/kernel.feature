@@ -676,3 +676,10 @@ Feature: kernel
     When Lean checks q4_shaped_code_prints_tree and the q4_shaped_is_literal theorems, and the app recipe replays decision 48's claims for kind 8 through the compiled guest
     Then the guest prints renderKernel's text of the tree, one text with no shape in it, and the kernel at each fixture shape gives kind 1's words
     And kind 8 is refused with units or a width, and the page asks for kind 8 once and binds the shape as a fifth buffer
+
+  @KN-102 @build
+  Scenario: An embedding row's gather runs on WebGPU in integers only, as a kernel defined in LexLean: embeddingGather reads half token times hidden plus k of the table, two halves a word, and writes it exactly as binary32, a subnormal half normalised, exponent 31 read as an ordinary exponent and a zero as +0, as Engine.Stage.Embedding's halfRow does; decision 48 prints it as kernel 9, with the token and the row's width read from a shape buffer, Lean checks the guest prints it exactly as renderKernel does, and Lean runs it over two rows of a sixteen-half table (zeros, subnormals, the smallest and largest normals, infinity and a NaN pattern, both signs) and gets Engine.Stage.Embedding's halfRow of each, evaluated at those rows and not for every input
+    Given app/src/Engine/Gpu.lex.tex's embeddingGather and the guest's byte code of it in app/src/Engine/Code.lex.tex
+    When Lean checks embedding_gather_code_prints_tree and embedding_gather_matches_stage_0, embedding_gather_matches_stage_1, and the app recipe replays decision 48's claims for kernel 9 through the compiled guest
+    Then the guest prints renderKernel's text of the tree, and the kernel's words for both fixture rows are Engine.Stage.Embedding's halfRow of the table
+    And the printed text names no f32 or f16
