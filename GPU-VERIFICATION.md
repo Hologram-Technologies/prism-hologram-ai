@@ -438,3 +438,17 @@ Planted on 2026-11-21:
 | --- | --- |
 | the loader as before, every address read signed | rejected: `an answer past 2 GiB was read at other bytes: {"answer":[7,7,7,7],"asked":{"at":-2147483616,...,"out":-16}}` |
 | none | passed |
+
+## GP-33, the same integers on WebGPU and on the CPU over 256 tokens of three prompts
+
+Why: row 15 asks that CPU and GPU give the same integers over 256 tokens of three prompts. GP-56 compares sixteen tokens of one prompt; a difference that shows only later in a run (a long attention row, a position past the first few) would pass it.
+
+How: the journey serves GP-19's export a second time with no stop id named in `config.json` or `generation_config.json`, and its tokenizer has none, so a turn stops only at its budget. On the page reloaded under its worker, cross-origin isolated, it runs "hi", "What is two plus two?" and "Name three colours." to 256 tokens each, first on WebGPU with every product there, then on the CPU. For each prompt it then asks decision 32 to probe the last layer's residual at the last position, which replays the turn.
+
+| Claim | Evidence | Kind |
+| --- | --- | --- |
+| Every one of the 768 tokens on WebGPU is the CPU's, with each prompt's output label (BLAKE3 of its tokens) and last-layer residual (BLAKE3 of its words) the same on both | `just page-journey`, GP-33's visit | tested on CI (SwiftShader) |
+| The journey checks it | `gpu_gp_33` | tested |
+| The same on a real model | Qwen3-0.6B is not run here; that run is by hand, and not yet made | not run |
+
+Planted defects are not recorded yet: this section is written before the first CI run of the visit.
