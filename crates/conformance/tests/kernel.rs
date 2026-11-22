@@ -6989,3 +6989,308 @@ fn kernel_kn_96() {
     );
     assert!(rows >= 3, "three rows are evaluated, found {rows}");
 }
+
+/// `KN-97`: The decode step is defined in LexLean over the stages, not Rust: Engine.Stage.Decode::stepFed embeds a token by KN-91, runs each layer of Engine.Stage.Layer (KN-96's norm, KN-93's q4 products, KN-89's biases, KN-96's query and key norms where Qwen3 has them, KN-88's rotation, KN-62's attention over the layer's growing key and value cache, KN-89's residuals and KN-90's gated feed-forward), and sessionStep carries it on KN-45's counters, a prompt chunk feeding its tokens and a generate request feeding KN-55's greedy token of KN-92's tied head after the final norm; Lean proves a step advances the position by one and a chunk by its length, and on two one-layer fixtures of width 32 with two query heads over one key head, Qwen3's fused export with query and key norms and Qwen2.5's decomposed export with biases and halves, evaluates the logits after a two-token prompt, which kernel_kn_97 replays equal through cpu-decode's step; equality on the real models rests on the per-stage gates and row 15's CPU and GPU gate, not on this evaluation
+#[test]
+fn kernel_kn_97() {
+    use hologram_ai_cpu_decode as decode;
+    use hologram_ai_exact::{Dense, Q4Scales, Q4Zeros};
+    use hologram_ai_onnx_preflight::stream::{Data, Event, Stream};
+    assert_proofs_are_gated();
+    let proofs = model("app/src/Proofs/StageDecode.lex.tex");
+    for name in ["feed_cut", "feed_position", "step_advances_one"] {
+        assert!(
+            proofs.contains(&format!("\n  name: {name},\n")),
+            "{name} is the step's guarantee"
+        );
+    }
+    // The fixtures: forward-fixture.mjs's one-layer models of width 32, two
+    // query heads over one key and value head. `step` is Qwen3's fused export
+    // with query and key norms and binary32 vectors; `step-qwen2` is Qwen2.5's
+    // decomposed export with query, key and value biases and half vectors.
+    let mut rows = 0;
+    let mut wrong = Vec::new();
+    for (family, name, fused) in [
+        ("step", "qwen3Model", true),
+        ("step-qwen2", "qwen2Model", false),
+    ] {
+        let ran = std::process::Command::new("node")
+            .arg(root().join("crates/conformance/tests/gpu/forward-fixture.mjs"))
+            .arg(root())
+            .arg(family)
+            .output()
+            .expect("node runs");
+        assert!(ran.status.success(), "forward-fixture.mjs failed");
+        let out: serde_json::Value = serde_json::from_slice(ran.stdout.trim_ascii_end())
+            .expect("forward-fixture.mjs prints JSON");
+        let hex = out["graph"].as_str().expect("the graph");
+        let graph: Vec<u8> = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).expect("hex"))
+            .collect();
+        let mut stream = Stream::new();
+        let (mut nodes, mut initializers) = (Vec::new(), std::collections::BTreeMap::new());
+        while (stream.position() as usize) < graph.len() {
+            let at = stream.position() as usize;
+            for event in stream.feed(&graph[at..]).expect("the graph reads") {
+                match event {
+                    Event::Node(node) => nodes.push(node),
+                    Event::Tensor(t) => {
+                        if let Data::Inline { offset, length } = t.data {
+                            let bytes = &graph[offset as usize..(offset + length) as usize];
+                            initializers.insert(
+                                t.name,
+                                decode::Initializer {
+                                    data_type: t.data_type,
+                                    bytes,
+                                },
+                            );
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let c = &out["config"];
+        let number = |key: &str| c[key].as_f64().expect("a number");
+        let (heads, kv_heads, head_dim) = (
+            number("num_attention_heads") as usize,
+            number("num_key_value_heads") as usize,
+            number("head_dim") as usize,
+        );
+        let theta = number("rope_theta") as u64;
+        let eps = (number("rms_norm_eps") as f32).to_bits();
+        let config = decode::Config {
+            heads,
+            kv_heads,
+            rope_theta: theta,
+            rms_norm_eps: eps,
+            scaling: hologram_ai_exact::RopeScaling::None,
+        };
+        let read = decode::read(&nodes, &initializers, config).expect("the model reads");
+        let dims = read.dims;
+        assert_eq!(dims.layers, 1, "the fixture is one layer");
+        // The same model as LexLean text: every byte as little-endian words.
+        let words = |bytes: &[u8]| -> Vec<u64> {
+            bytes
+                .chunks(4)
+                .map(|c| {
+                    let mut w = [0u8; 4];
+                    w[..c.len()].copy_from_slice(c);
+                    u64::from(u32::from_le_bytes(w))
+                })
+                .collect()
+        };
+        let list = |xs: &[u64]| -> String {
+            let chunks: Vec<&[u64]> = if xs.is_empty() {
+                vec![&[]]
+            } else {
+                xs.chunks(16).collect()
+            };
+            let cons = |c: &[u64]| {
+                c.iter().rev().fold("(nil Nat)".to_string(), |tail, x| {
+                    format!("(cons {x} {tail})")
+                })
+            };
+            chunks[..chunks.len() - 1]
+                .iter()
+                .rev()
+                .fold(cons(chunks[chunks.len() - 1]), |tail, c| {
+                    format!("(Engine.Word::joined {} {tail})", cons(c))
+                })
+        };
+        let vector = |name: &str| -> (u64, String) {
+            let node = nodes
+                .iter()
+                .find(|n| n.name == name)
+                .unwrap_or_else(|| panic!("{name} is in the graph"));
+            let w = node
+                .inputs
+                .iter()
+                .find_map(|i| initializers.get(i))
+                .expect("its weights");
+            (u64::from(w.data_type != 10), list(&words(w.bytes)))
+        };
+        let matrix = |which: decode::Product| -> String {
+            let decode::Slice::Q4(m) = read.slice(which, 0..read.height(which)) else {
+                panic!("{which:?} is a q4 matrix")
+            };
+            let (format, scales) = match m.scales {
+                Q4Scales::F16(b) => (0, words(b)),
+                Q4Scales::F32(b) => (1, words(b)),
+            };
+            let (packed, zeros) = match m.zeros {
+                Q4Zeros::Eight => (0, Vec::new()),
+                Q4Zeros::Packed(b) => (1, words(b)),
+            };
+            format!(
+            "(record Engine.Stage.Layer::Matrix {{weights := {}, zeros := {}, packed := {packed}, format := {format}, scales := {}, rows := {}, columns := {}, block := {}}})",
+            list(&words(m.codes)),
+            list(&zeros),
+            list(&scales),
+            m.rows,
+            m.columns,
+            m.block
+        )
+        };
+        let (dense, input_norm) = vector(if fused {
+            "/model/layers.0/input_layernorm/LayerNorm"
+        } else {
+            "/model/layers.0/input_layernorm/Mul_1"
+        });
+        let (_, post_norm) = vector(if fused {
+            "/model/layers.0/post_attention_layernorm/SkipLayerNorm"
+        } else {
+            "/model/layers.0/post_attention_layernorm/Mul_1"
+        });
+        let (_, final_norm) = vector(if fused {
+            "/model/layers.1/final_norm_layernorm/SkipLayerNorm"
+        } else {
+            "/model/norm/Mul_1"
+        });
+        let nil = "(nil Nat)".to_string();
+        let (head_normed, query_norm, key_norm) = if fused {
+            let q = vector("/model/layers.0/attn/q_norm/SimplifiedLayerNormalization").1;
+            (
+                1,
+                q,
+                vector("/model/layers.0/attn/k_norm/SimplifiedLayerNormalization").1,
+            )
+        } else {
+            (0, nil.clone(), nil.clone())
+        };
+        let (biased, query_bias, key_bias, value_bias) = if fused {
+            (0, nil.clone(), nil.clone(), nil)
+        } else {
+            let bias = |p: &str| vector(&format!("/model/layers.0/self_attn/{p}_proj/Add")).1;
+            (1, bias("q"), bias("k"), bias("v"))
+        };
+        let decode::Slice::Head { weights, .. } = read.slice(decode::Product::Head, 0..dims.vocab)
+        else {
+            panic!("the head reads the embedding")
+        };
+        let (embed_format, embedding) = match weights {
+            Dense::F16(b) => (0, words(b)),
+            Dense::F32(b) => (1, words(b)),
+            Dense::Bf16(_) => panic!("the fixture has no bf16"),
+        };
+        let d = hologram_ai_exact::Dyadic::from_binary32(eps).expect("a finite epsilon");
+        // units32 in cpu-decode: units of 2^-32, rounded half to even.
+        let by = (-(d.exponent + 32)) as u32;
+        let (whole, rest) = (d.mantissa >> by, d.mantissa & ((1i128 << by) - 1));
+        let half = 1i128 << (by - 1);
+        let epsilon = whole + i128::from(rest > half || (rest == half && whole & 1 == 1));
+        let integer_root = hologram_ai_exact::integer_root((1u128 << 80) / head_dim as u128);
+        let frequencies: Vec<u64> = hologram_ai_exact::rope_frequencies(
+            head_dim as u32,
+            theta,
+            hologram_ai_exact::RopeScaling::None,
+        )
+        .expect("the frequencies");
+        let layer = format!(
+        "(record Engine.Stage.Layer::Weights {{dense := {dense}, inputNorm := {input_norm}, query := {}, key := {}, value := {}, biased := {biased}, queryBias := {query_bias}, keyBias := {key_bias}, valueBias := {value_bias}, headNormed := {head_normed}, queryNorm := {query_norm}, keyNorm := {key_norm}, output := {}, postNorm := {post_norm}, gate := {}, up := {}, down := {}}})",
+        matrix(decode::Product::Query(0)),
+        matrix(decode::Product::Key(0)),
+        matrix(decode::Product::Value(0)),
+        matrix(decode::Product::Output(0)),
+        matrix(decode::Product::Gate(0)),
+        matrix(decode::Product::Up(0)),
+        matrix(decode::Product::Down(0)),
+    );
+        let text = format!(
+        "(record Engine.Stage.Decode::Model {{shape := (record Engine.Stage.Layer::Shape {{hidden := {}, heads := {heads}, kvHeads := {kv_heads}, headDim := {head_dim}, ff := {}, epsilon := {epsilon}, root := {integer_root}, frequencies := {}}}), vocab := {}, dense := {embed_format}, embedding := {}, layers := (cons {layer} (nil Engine.Stage.Layer::Weights)), finalNorm := {final_norm}}})",
+        dims.hidden,
+        dims.ff,
+        list(&frequencies),
+        dims.vocab,
+        list(&embedding),
+    );
+        let squeeze = |s: &str| s.split_whitespace().collect::<String>();
+        let defined = declaration(&proofs, name);
+        if !squeeze(defined).contains(&squeeze(&format!("body: {text}"))) {
+            wrong.push(format!(
+                "{name} must be the {family} fixture as cpu-decode reads it:
+body: {text}"
+            ));
+            continue;
+        }
+        // Each evaluated row on this model: the logits after a prompt, Lean's
+        // and cpu-decode's.
+        let mut at = 0;
+        while proofs.contains(&format!(
+            "
+  name: decode_row_{at},
+"
+        )) {
+            let row = format!("decode_row_{at}");
+            at += 1;
+            let found = declaration(&proofs, &row);
+            let Some(statement) = found
+            .split(&format!("statement: ((Engine.Stage.Decode::logits ({name}) (Engine.Stage.Decode::feed ({name}) (Engine.Stage.Decode::fresh) "))
+            .nth(1)
+        else {
+            continue;
+        };
+            assert!(
+                found.contains("proof: reflexivity{}") && found.contains("axioms: []"),
+                "{row} must be evaluated by Lean:
+{found}"
+            );
+            let (prompt, rest) = cons_list(statement);
+            let expected = cons_list(rest.strip_prefix(")) = ").expect("an equation")).0;
+            let mut session = decode::Session::new(&read);
+            let mut logits = Vec::new();
+            for &token in &prompt {
+                logits = decode::step(&read, &mut session, token as u32).expect("the prompt steps");
+            }
+            let rust: Vec<u64> = logits.into_iter().map(u64::from).collect();
+            if rust != expected {
+                wrong.push(format!("{row}: cpu-decode's step gives {rust:?}"));
+            }
+            rows += 1;
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "cpu-decode's step disagrees with the stage:
+{}",
+        wrong.join(
+            "
+"
+        )
+    );
+    assert!(rows >= 2, "a step is evaluated on each model, found {rows}");
+}
+
+/// `KN-98`: A prompt streams into the decode step in chunks of any size: Lean proves, for every model, every state and every split of the tokens, that Engine.Stage.Decode::feed of one chunk then the next gives the state feed of the two joined gives, every layer's keys and values, the last row and the position the same (feed_cut), by induction and never at a fixture
+#[test]
+fn kernel_kn_98() {
+    assert_proofs_are_gated();
+    let proofs = model("app/src/Proofs/StageDecode.lex.tex");
+    let found = declaration(&proofs, "feed_cut");
+    for part in [
+        "parameters: [
+    m : Engine.Stage.Decode::Model,
+    early : (List Nat),
+    fed : Engine.Stage.Decode::Fed,
+    later : (List Nat)
+  ],",
+        "statement: ((Engine.Stage.Decode::feed m (Engine.Stage.Decode::feed m fed early) later) = (Engine.Stage.Decode::feed m fed (Engine.Word::joined early later))),",
+        "proof: induction{",
+        "scrutinee: early",
+    ] {
+        assert!(found.contains(part), "feed_cut must hold for every model and split: {part}
+{found}");
+    }
+    assert!(
+        !found.contains("reflexivity"),
+        "feed_cut is proved, not evaluated:
+{found}"
+    );
+    let decode = model("app/src/Engine/Stage/Decode.lex.tex");
+    assert!(
+        declaration(&decode, "feed")
+            .contains("| List.cons token rest => (feed m (stepFed m fed token) rest)),"),
+        "feed is the step folded over the tokens"
+    );
+}
