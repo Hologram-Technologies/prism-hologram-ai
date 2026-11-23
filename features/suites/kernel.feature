@@ -704,3 +704,10 @@ Feature: kernel
     When lexlean verify checks Proofs.StageYarn in the gate
     Then yarn_kept and yarn_quarter hold for every frequency and pair
     And yarn_row_0 and yarn_attention_row_0 evaluate the stage, and kernel_kn_111 replays them through its integer reference over crates/exact's rope_frequencies and finds the same values
+
+  @KN-112 @build
+  Scenario: A token's row of a ternary embedding is defined in LexLean, not Rust: Engine.Stage.Ternary::ternaryRow reads each weight of row token of a ternary table by KN-110's ternaryDecode and gives its binary32 exactly, the weight times its group of 128's binary32 scale: the scale for +1, the scale with its sign flipped for -1, and +0 for 0 or a zero scale; Lean proves every value is a word and a row has hidden values, and evaluates rows that the kernel test replays through crates/exact's Dyadic and round_exact
+    Given the stage in app/src/Engine/Stage/Ternary.lex.tex and its proofs in app/src/Proofs/StageTernaryEmbedding.lex.tex
+    When lexlean verify checks Proofs.StageTernaryEmbedding in the gate
+    Then ternary_embedding_is_word bounds every value by 4294967295, and ternary_embedding_count gives a row hidden values
+    And ternary_embedding_row_0 to ternary_embedding_row_2 evaluate rows under a positive, a negative and a negative-zero scale, and kernel_kn_112 replays them through crates/exact's Dyadic and round_exact and finds the same words

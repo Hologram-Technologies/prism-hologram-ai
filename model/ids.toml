@@ -1199,3 +1199,9 @@ id = "KN-111"
 level = "build"
 suite = "kernel"
 statement = "YaRN's rotary scaling is defined in LexLean, not Rust: Engine.Stage.Yarn::yarn takes KN-87's plain frequency of pair i, keeps it for i up to low, divides it by factor from high, and between blends it as f (factor (high - i) + (i - low)) / (factor (high - low)), rounded half to even; yarnAttention gives 1 + 0.1 ln factor in units of 2^-30, ln 2 by its series over 2^70 times KN-87's log2, rounded half to even; Lean proves a pair up to low keeps its frequency and a pair from high is divided by factor, and evaluates Bonsai's frequencies (theta 1,000,000, head 128, factor 4, pairs 17 and 34) and scales that the kernel test replays through an independent integer reference over crates/exact's plain rope_frequencies"
+
+[[id]]
+id = "KN-112"
+level = "build"
+suite = "kernel"
+statement = "A token's row of a ternary embedding is defined in LexLean, not Rust: Engine.Stage.Ternary::ternaryRow reads each weight of row token of a ternary table by KN-110's ternaryDecode and gives its binary32 exactly, the weight times its group of 128's binary32 scale: the scale for +1, the scale with its sign flipped for -1, and +0 for 0 or a zero scale; Lean proves every value is a word and a row has hidden values, and evaluates rows that the kernel test replays through crates/exact's Dyadic and round_exact"
