@@ -690,3 +690,17 @@ Feature: kernel
     When Lean checks greedy_step_code_prints_tree and greedy_passes_match_stage, greedy_first_pass_words, and the app recipe replays decision 48's claims for kernel 10 through the compiled guest
     Then the guest prints renderKernel's text of the tree, and two passes over the fixture logits pick Engine.Stage.Greedy's greedy token
     And the printed text names no f32 or f16
+
+  @KN-110 @build
+  Scenario: The ternary-per-128 product is defined in LexLean, not Rust: Engine.Stage.Ternary::ternaryDecode reads weight g's bit from Bonsai's nonzero and sign planes (bit g mod 32 of word g / 32, least significant first) as the code nonzero (1 + sign) + (1 - nonzero) for the weight code minus one, and ternaryProduct puts the input on KN-61's sixteen-bit codes and group powers, multiplies each code by its weight and its group of 128's binary32 scale, exactly, each group of 32 at its own power, and rounds each row once by KN-62's Binary32::round; Lean proves every code is at most 2, every row is a word and the product gives one output a row, and evaluates decodes and products that the kernel test replays through crates/exact's ternary_product_with
+    Given the stage in app/src/Engine/Stage/Ternary.lex.tex and its proofs in app/src/Proofs/StageTernary.lex.tex
+    When lexlean verify checks Proofs.StageTernary in the gate
+    Then ternary_decode_within bounds every code by 2, ternary_row_is_word holds for every input, and ternary_count gives one output a row
+    And ternary_row_0 and ternary_row_1 evaluate the product on two rows of 128 and one row of 256 with a zero group and a negative scale, and kernel_kn_110 replays them through crates/exact's ternary_product_with and ternary_decode_row_0 through the planes' ternary codes and finds the same words
+
+  @KN-111 @build
+  Scenario: YaRN's rotary scaling is defined in LexLean, not Rust: Engine.Stage.Yarn::yarn takes KN-87's plain frequency of pair i, keeps it for i up to low, divides it by factor from high, and between blends it as f (factor (high - i) + (i - low)) / (factor (high - low)), rounded half to even; yarnAttention gives 1 + 0.1 ln factor in units of 2^-30, ln 2 by its series over 2^70 times KN-87's log2, rounded half to even; Lean proves a pair up to low keeps its frequency and a pair from high is divided by factor, and evaluates Bonsai's frequencies (theta 1,000,000, head 128, factor 4, pairs 17 and 34) and scales that the kernel test replays through an independent integer reference over crates/exact's plain rope_frequencies
+    Given the stage in app/src/Engine/Stage/Yarn.lex.tex and its proofs in app/src/Proofs/StageYarn.lex.tex
+    When lexlean verify checks Proofs.StageYarn in the gate
+    Then yarn_kept and yarn_quarter hold for every frequency and pair
+    And yarn_row_0 and yarn_attention_row_0 evaluate the stage, and kernel_kn_111 replays them through its integer reference over crates/exact's rope_frequencies and finds the same values

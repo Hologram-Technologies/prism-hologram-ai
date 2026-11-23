@@ -1,0 +1,54 @@
+\begin{lexlean}{Engine.Stage.Yarn}
+\useglossary{lexlean.std.bool@1.2.0}
+\useglossary{lexlean.std.nat@1.2.0}
+\importmodule{Engine.Stage.Greedy}
+\importmodule{Engine.Stage.RopeFrequency}
+\importmodule{Engine.Stage.Softmax}
+\title{Natural numbers}
+\begin{semanticmodule}
+definition{
+  name: yarnBlend,
+  parameters: [f : Nat, i : Nat, factor : Nat, low : Nat, high : Nat],
+  result: Nat,
+  body: (Engine.Stage.Softmax::divideEven (prim multiply f ((prim multiply factor (prim subtract high i : Nat) : Nat) + (prim subtract i low : Nat)) : Nat) (prim multiply factor (prim subtract high low : Nat) : Nat))
+}
+
+definition{
+  name: yarnScale,
+  parameters: [past : Nat, before : Nat, f : Nat, i : Nat, factor : Nat, low : Nat, high : Nat],
+  result: Nat,
+  body: (Engine.Stage.Greedy::pick past (Engine.Stage.Greedy::pick before (yarnBlend f i factor low high) (Engine.Stage.Softmax::divideEven f factor)) f)
+}
+
+definition{
+  name: yarn,
+  parameters: [theta : Nat, headDim : Nat, i : Nat, factor : Nat, low : Nat, high : Nat],
+  result: Nat,
+  body: (yarnScale (Engine.Stage.Greedy::below low i) (Engine.Stage.Greedy::below i high) (Engine.Stage.RopeFrequency::plain theta headDim i) i factor low high)
+}
+
+definition{
+  name: yarnLnTwoFrom,
+  parameters: [k : Nat, fuel : Nat],
+  result: Nat,
+  body: (match fuel
+    | Nat.zero => 0
+    | Nat.succ more => ((prim quotient 1180591620717411303424 (prim multiply k (Engine.Stage.RopeFrequency::ropeFrequencyTwoTo k) : Nat) 0 : Nat) + (yarnLnTwoFrom (k + 1) more))),
+  recursive_argument: fuel
+}
+
+definition{
+  name: yarnLnTwo,
+  parameters: [],
+  result: Nat,
+  body: (prim quotient (yarnLnTwoFrom 1 72) 256 0 : Nat)
+}
+
+definition{
+  name: yarnAttention,
+  parameters: [factor : Nat],
+  result: Nat,
+  body: (1073741824 + (Engine.Stage.Softmax::divideEven (prim multiply (Engine.Stage.RopeFrequency::log2Fixed (prim multiply factor 4611686018427387904 : Nat)) (yarnLnTwo) : Nat) 198070406285660843983859875840))
+}
+\end{semanticmodule}
+\end{lexlean}

@@ -7712,3 +7712,225 @@ fn kernel_kn_103() {
         ],
     );
 }
+
+/// `KN-110`: The ternary-per-128 product is defined in LexLean, not Rust: Engine.Stage.Ternary::ternaryDecode reads weight g's bit from Bonsai's nonzero and sign planes (bit g mod 32 of word g / 32, least significant first) as the code nonzero (1 + sign) + (1 - nonzero) for the weight code minus one, and ternaryProduct puts the input on KN-61's sixteen-bit codes and group powers, multiplies each code by its weight and its group of 128's binary32 scale, exactly, each group of 32 at its own power, and rounds each row once by KN-62's Binary32::round; Lean proves every code is at most 2, every row is a word and the product gives one output a row, and evaluates decodes and products that the kernel test replays through crates/exact's ternary_product_with
+#[test]
+fn kernel_kn_110() {
+    use hologram_ai_exact::{Grouping, Scheme, Width};
+    assert_proofs_are_gated();
+    let proofs = model("app/src/Proofs/StageTernary.lex.tex");
+    for name in [
+        "ternary_decode_within",
+        "ternary_row_is_word",
+        "ternary_count",
+    ] {
+        assert!(
+            proofs.contains(&format!("\n  name: {name},\n")),
+            "{name} is the stage's guarantee"
+        );
+    }
+    let scheme = Scheme {
+        width: Width::Sixteen,
+        grouping: Grouping::Groups,
+    };
+    let bytes = |words: &[u64]| -> Vec<u8> {
+        words
+            .iter()
+            .flat_map(|&w| (w as u32).to_le_bytes())
+            .collect()
+    };
+    let mut wrong = Vec::new();
+    let mut rows = 0;
+    while proofs.contains(&format!("\n  name: ternary_row_{rows},\n")) {
+        let name = format!("ternary_row_{rows}");
+        let found = declaration(&proofs, &name);
+        assert!(
+            found.contains("proof: reflexivity{}") && found.contains("axioms: []"),
+            "{name} must be evaluated by Lean:\n{found}"
+        );
+        let statement = found
+            .split("statement: ((Engine.Stage.Ternary::ternaryProduct ")
+            .nth(1)
+            .expect("an evaluation of the product");
+        let (input, rest) = joined_list(statement);
+        let (signs, rest) = cons_list(rest.trim_start());
+        let (nonzeros, rest) = cons_list(rest.trim_start());
+        let (scales, rest) = cons_list(rest.trim_start());
+        let (sizes, rest) = rest.trim_start().split_once(')').expect("the shape");
+        let s: Vec<usize> = sizes
+            .split_whitespace()
+            .map(|x| x.parse().expect("a size"))
+            .collect();
+        let expected = cons_list(rest.trim_start().strip_prefix("= ").expect("an equation")).0;
+        let input: Vec<u32> = input.iter().map(|&x| x as u32).collect();
+        let rust: Vec<u64> = hologram_ai_exact::ternary_product_with(
+            &input,
+            &bytes(&signs),
+            &bytes(&nonzeros),
+            &bytes(&scales),
+            s[0],
+            s[1],
+            scheme,
+        )
+        .expect("a product within bounds")
+        .into_iter()
+        .map(u64::from)
+        .collect();
+        if rust != expected {
+            wrong.push(format!("{name}: ternary_product_with gives {rust:?}"));
+        }
+        rows += 1;
+    }
+    assert!(
+        wrong.is_empty(),
+        "crates/exact's ternary product disagrees with the stage:\n{}",
+        wrong.join("\n")
+    );
+    assert!(rows >= 2, "two products are evaluated, found {rows}");
+    // The decode: each code is KN-17's ternary code of the two plane bits.
+    let found = declaration(&proofs, "ternary_decode_row_0");
+    assert!(
+        found.contains("proof: reflexivity{}") && found.contains("axioms: []"),
+        "ternary_decode_row_0 must be evaluated by Lean:\n{found}"
+    );
+    let (asked, expected) = found
+        .split("statement: (")
+        .nth(1)
+        .and_then(|s| s.split_once(" = "))
+        .expect("an equation");
+    let mut given = Vec::new();
+    for call in asked.split("(Engine.Stage.Ternary::ternaryDecode ").skip(1) {
+        let (signs, rest) = cons_list(call);
+        let (nonzeros, rest) = cons_list(rest.trim_start());
+        let g: usize = rest
+            .trim_start()
+            .split(')')
+            .next()
+            .and_then(|x| x.trim().parse().ok())
+            .expect("a position");
+        let bit = |plane: &[u64]| (plane[g / 32] >> (g % 32)) & 1;
+        given.push(match (bit(&nonzeros), bit(&signs)) {
+            (0, _) => 1,
+            (_, 1) => 2,
+            _ => 0,
+        });
+    }
+    assert_eq!(
+        given,
+        cons_list(expected).0,
+        "the decode disagrees with the planes' ternary codes"
+    );
+}
+
+/// `KN-111`: YaRN's rotary scaling is defined in LexLean, not Rust: Engine.Stage.Yarn::yarn takes KN-87's plain frequency of pair i, keeps it for i up to low, divides it by factor from high, and between blends it as f (factor (high - i) + (i - low)) / (factor (high - low)), rounded half to even; yarnAttention gives 1 + 0.1 ln factor in units of 2^-30, ln 2 by its series over 2^70 times KN-87's log2, rounded half to even; Lean proves a pair up to low keeps its frequency and a pair from high is divided by factor, and evaluates Bonsai's frequencies (theta 1,000,000, head 128, factor 4, pairs 17 and 34) and scales that the kernel test replays through an independent integer reference over crates/exact's plain rope_frequencies
+#[test]
+fn kernel_kn_111() {
+    assert_proofs_are_gated();
+    let proofs = model("app/src/Proofs/StageYarn.lex.tex");
+    for name in ["yarn_kept", "yarn_quarter"] {
+        assert!(
+            proofs.contains(&format!("\n  name: {name},\n")),
+            "{name} is the stage's guarantee"
+        );
+    }
+    let evaluated = |name: &str| -> (String, Vec<u64>) {
+        let found = declaration(&proofs, name);
+        assert!(
+            found.contains("proof: reflexivity{}") && found.contains("axioms: []"),
+            "{name} must be evaluated by Lean:\n{found}"
+        );
+        let statement = found.split("statement: (").nth(1).expect("a statement");
+        let (asked, expected) = statement.split_once(") = ").expect("an equation");
+        (asked.to_string(), cons_list(expected).0)
+    };
+    let (asked, expected) = evaluated("yarn_row_0");
+    let given: Vec<u64> = asked
+        .split("Engine.Stage.Yarn::yarn ")
+        .skip(1)
+        .map(|call| {
+            let a: Vec<u64> = call
+                .split(')')
+                .next()
+                .unwrap_or(call)
+                .split_whitespace()
+                .map(|x| x.parse().expect("an argument"))
+                .collect();
+            yarn_reference(a[1] as u32, a[0], a[3] as u32, a[4] as u32, a[5] as u32)[a[2] as usize]
+        })
+        .collect();
+    assert_eq!(
+        given, expected,
+        "the YaRN reference disagrees with the stage"
+    );
+    let (asked, expected) = evaluated("yarn_attention_row_0");
+    let given: Vec<u64> = asked
+        .split("Engine.Stage.Yarn::yarnAttention ")
+        .skip(1)
+        .map(|call| {
+            let factor = call
+                .split(')')
+                .next()
+                .and_then(|x| x.trim().parse().ok())
+                .expect("a factor");
+            yarn_attention_reference(factor)
+        })
+        .collect();
+    assert_eq!(
+        given, expected,
+        "the YaRN scale reference disagrees with the stage"
+    );
+}
+
+/// KN-111's reference, written here so the shipped engine is unchanged until
+/// it runs YaRN: YaRN's frequencies over `crates/exact`'s plain ones, kept up
+/// to `low`, divided by `factor` from `high`, blended between, half to even.
+fn yarn_reference(head_dim: u32, theta: u64, factor: u32, low: u32, high: u32) -> Vec<u64> {
+    let even = |n: u128, d: u128| {
+        let (q, r) = (n / d, n % d);
+        q + u128::from(2 * r > d || (2 * r == d && q % 2 == 1))
+    };
+    let (factor, low, high) = (u128::from(factor), u128::from(low), u128::from(high));
+    hologram_ai_exact::rope_frequencies(head_dim, theta, hologram_ai_exact::RopeScaling::None)
+        .expect("plain frequencies")
+        .into_iter()
+        .zip(0u128..)
+        .map(|(f, i)| {
+            let f = u128::from(f);
+            let scaled = if i <= low {
+                f
+            } else if i >= high {
+                even(f, factor)
+            } else {
+                even(f * (factor * (high - i) + (i - low)), factor * (high - low))
+            };
+            u64::try_from(scaled).expect("a frequency below 2^64")
+        })
+        .collect()
+}
+
+/// KN-111's reference attention scale, `1 + 0.1 ln factor` in units of
+/// `2^-30`: `ln 2` by `sum 1 / (k 2^k)` over `2^70` cut to `2^62`, times
+/// `log2 factor` over `2^62` (KN-87's halving and squaring), half to even.
+fn yarn_attention_reference(factor: u32) -> u64 {
+    let one = 1u128 << 62;
+    let (mut m, mut log) = (u128::from(factor) << 62, 0u128);
+    while m >= 2 * one {
+        m >>= 1;
+        log += one;
+    }
+    for bit in (0..62).rev() {
+        m = (m * m) >> 62;
+        if m >= 2 * one {
+            m >>= 1;
+            log |= 1 << bit;
+        }
+    }
+    let ln2: u128 = (1u32..=72)
+        .map(|k| (1u128 << 70) / (u128::from(k) << k))
+        .sum::<u128>()
+        >> 8;
+    let (n, d) = (log * ln2, 10u128 << 94);
+    let (q, r) = (n / d, n % d);
+    let rounded = q + u128::from(2 * r > d || (2 * r == d && q % 2 == 1));
+    u64::try_from((1 << 30) + rounded).expect("a scale below 2^64")
+}

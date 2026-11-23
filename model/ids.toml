@@ -1187,3 +1187,15 @@ id = "KN-103"
 level = "build"
 suite = "kernel"
 statement = "The greedy pick runs on WebGPU in integers only, as a kernel defined in LexLean: one pass of greedyStep gives, for each block of 64 candidates, the candidate whose logit has the largest key, the earliest on a tie, in KN-55's order of binary32 bits, reading the logits' indices directly on the first pass and the previous pass's picks after it; decision 48 prints it as kernel 10, with the count and the pass read from a shape buffer, Lean checks the guest prints it exactly as renderKernel does, and Lean runs two passes over 100 fixture logits (a tie of the largest across two blocks, -0 and +0, a large negative) and gets Engine.Stage.Greedy's greedy token, evaluated at those logits and not for every input"
+
+[[id]]
+id = "KN-110"
+level = "build"
+suite = "kernel"
+statement = "The ternary-per-128 product is defined in LexLean, not Rust: Engine.Stage.Ternary::ternaryDecode reads weight g's bit from Bonsai's nonzero and sign planes (bit g mod 32 of word g / 32, least significant first) as the code nonzero (1 + sign) + (1 - nonzero) for the weight code minus one, and ternaryProduct puts the input on KN-61's sixteen-bit codes and group powers, multiplies each code by its weight and its group of 128's binary32 scale, exactly, each group of 32 at its own power, and rounds each row once by KN-62's Binary32::round; Lean proves every code is at most 2, every row is a word and the product gives one output a row, and evaluates decodes and products that the kernel test replays through crates/exact's ternary_product_with"
+
+[[id]]
+id = "KN-111"
+level = "build"
+suite = "kernel"
+statement = "YaRN's rotary scaling is defined in LexLean, not Rust: Engine.Stage.Yarn::yarn takes KN-87's plain frequency of pair i, keeps it for i up to low, divides it by factor from high, and between blends it as f (factor (high - i) + (i - low)) / (factor (high - low)), rounded half to even; yarnAttention gives 1 + 0.1 ln factor in units of 2^-30, ln 2 by its series over 2^70 times KN-87's log2, rounded half to even; Lean proves a pair up to low keeps its frequency and a pair from high is divided by factor, and evaluates Bonsai's frequencies (theta 1,000,000, head 128, factor 4, pairs 17 and 34) and scales that the kernel test replays through an independent integer reference over crates/exact's plain rope_frequencies"
