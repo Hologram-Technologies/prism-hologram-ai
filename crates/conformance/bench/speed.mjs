@@ -5,6 +5,7 @@
 //                  [--devices webgpu:short+long,wasm:short] [--dtype q4f16]
 //                  [--page <url>] [--cdp <endpoint>] [--channel chrome|chromium] [--headed]
 //                  [--protocol prefix-run.mjs]   (row 7, prefix reuse: this engine only)
+//                  [--tokens 64] [--runs 3]       (the short leg's length and timed turns)
 //
 // Both libraries run on the same published page, so they share its origin,
 // network path and browser; the page's CSP is bypassed for the run so
@@ -48,6 +49,8 @@ const devices = option("--devices", "webgpu:short+long,wasm:short").split(",").m
 });
 const pageUrl = option("--page", PUBLISHED);
 const cdp = option("--cdp");
+const tokens = Number(option("--tokens", "0")) || undefined;
+const count = Number(option("--runs", "0")) || undefined;
 const channel = option("--channel", "chrome");
 if (!["hologram", "transformers"].includes(lib) || !model || !machine || !out) {
   throw new Error("usage: --lib hologram|transformers --model <repo> --machine <name> --out <file> [--devices webgpu:short+long,wasm:short]");
@@ -119,17 +122,17 @@ try {
     // A prefix sample needs an engine that has held no head, and a second
     // engine in one page can run out of the module's memory: a fresh page each.
     if (i > 0 && protocolFile !== "speed-run.mjs") await page.reload({ waitUntil: "load" });
-    const leg = () => page.evaluate(async ({ protocol, lib, model, device, dtype, legs, transformers }) => {
+    const leg = () => page.evaluate(async ({ protocol, lib, model, device, dtype, legs, transformers, tokens, count }) => {
       const url = URL.createObjectURL(new Blob([protocol], { type: "text/javascript" }));
       const { measure } = await import(url);
       const library = () => import(lib === "hologram" ? new URL("engine/transformers.mjs", location.href).href : transformers);
       const counter = () => import(transformers);
       try {
-        return await measure({ library, counter, model, device, dtype, legs, onStatus: (s) => console.log(`${device}: ${s}`) });
+        return await measure({ library, counter, model, device, dtype, legs, tokens, runs: count, onStatus: (s) => console.log(`${device}: ${s}`) });
       } catch (e) {
         return { device, error: String(e?.message ?? e) };
       }
-    }, { protocol, lib, model, device, dtype, legs, transformers: TRANSFORMERS });
+    }, { protocol, lib, model, device, dtype, legs, transformers: TRANSFORMERS, tokens, count });
     let result = await leg();
     // A dropped connection (net::ERR_CONNECTION_RESET is "network error" to
     // fetch) is the link, not the engine: one retry in a reloaded page, which
