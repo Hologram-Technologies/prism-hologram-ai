@@ -2123,6 +2123,57 @@ pub fn rope_frequencies(head_dim: u32, theta: u64, scaling: RopeScaling) -> Opti
         .collect()
 }
 
+/// YaRN's rotary frequencies, as `Engine.Stage.Yarn::yarn` defines them:
+/// pairs up to `low` keep their plain frequency, pairs from `high` turn
+/// `factor` times slower, and the pairs between blend linearly, rounded half
+/// to even. `None` where [`rope_frequencies`] refuses, or for a `factor` of 0
+/// or `high` not above `low`.
+pub fn yarn_frequencies(
+    head_dim: u32,
+    theta: u64,
+    factor: u32,
+    low: u32,
+    high: u32,
+) -> Option<Vec<u64>> {
+    if factor == 0 || high <= low {
+        return None;
+    }
+    let (factor, low, high) = (u128::from(factor), u128::from(low), u128::from(high));
+    let plain = rope_frequencies(head_dim, theta, RopeScaling::None)?;
+    (0u128..)
+        .zip(plain)
+        .map(|(i, f)| {
+            let f = u128::from(f);
+            let scaled = if i <= low {
+                f
+            } else if i >= high {
+                divide_even(f, factor)
+            } else {
+                // f ((1 - r) + r / factor), r = (i - low) / (high - low).
+                let blend = factor * (high - i) + (i - low);
+                divide_even(f.checked_mul(blend)?, factor * (high - low))
+            };
+            u64::try_from(scaled).ok()
+        })
+        .collect()
+}
+
+/// YaRN's attention scale `1 + 0.1 ln factor` in units of `2^-30`, as
+/// `Engine.Stage.Yarn::yarnAttention` defines it: `ln 2` by its series
+/// `sum 1 / (k 2^k)` over `2^70`, cut to `2^62`, times `log2 factor`, rounded
+/// half to even. `None` for a `factor` of 0 or above `2^16`.
+pub fn yarn_attention(factor: u32) -> Option<u32> {
+    if factor == 0 || factor > 1 << 16 {
+        return None;
+    }
+    let ln2: u128 = (1u32..=72)
+        .map(|k| (1u128 << 70) / (u128::from(k) << k))
+        .sum::<u128>()
+        >> 8;
+    let log = log2_fixed(u128::from(factor) << 62);
+    u32::try_from((1 << 30) + divide_even(log * ln2, 10 << 94)).ok()
+}
+
 /// The rotary angle of `position` at frequency `frequency`, in units of
 /// `2^-32` of a turn: `position * frequency` modulo a whole turn, rounded half
 /// to even to `2^-32` of a turn, which EN-45's `sine_turn` and `cosine_turn` read.

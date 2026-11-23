@@ -1,0 +1,90 @@
+\begin{lexlean}{Proofs.StageYarn}
+\useglossary{lexlean.std.bool@1.2.0}
+\useglossary{lexlean.std.nat@1.2.0}
+\importmodule{Engine.Stage.Greedy}
+\importmodule{Engine.Stage.Softmax}
+\importmodule{Engine.Stage.Yarn}
+\title{Natural numbers}
+\begin{semanticmodule}
+theorem{
+  name: yarn_kept,
+  parameters: [past : Nat, before : Nat, f : Nat, i : Nat, factor : Nat, low : Nat, high : Nat],
+  statement: (((Engine.Stage.Greedy::below low i) = past) -> ((i <= low) -> ((Engine.Stage.Yarn::yarnScale past before f i factor low high) = f))),
+  proof: induction{
+    branches: [
+      {
+        proof: linear_arithmetic{
+          definitions: [Engine.Stage.Greedy::pick, Engine.Stage.Yarn::yarnScale]
+        },
+        binders: [],
+        constructor: zero
+      },
+      {
+        proof: linear_arithmetic{definitions: [Engine.Stage.Greedy::below]},
+        binders: [rest, hypothesis],
+        constructor: succ
+      }
+    ],
+    generalizing: [],
+    scrutinee: past
+  },
+  axioms: [Quot.sound, propext]
+}
+
+theorem{
+  name: yarn_quarter,
+  parameters: [past : Nat, before : Nat, f : Nat, i : Nat, factor : Nat, low : Nat, high : Nat],
+  statement: (((Engine.Stage.Greedy::below low i) = past) -> (((Engine.Stage.Greedy::below i high) = before) -> ((low < high) -> ((high <= i) -> ((Engine.Stage.Yarn::yarnScale past before f i factor low high) = (Engine.Stage.Softmax::divideEven f factor)))))),
+  proof: induction{
+    branches: [
+      {
+        proof: linear_arithmetic{definitions: [Engine.Stage.Greedy::below]},
+        binders: [],
+        constructor: zero
+      },
+      {
+        proof: induction{
+          branches: [
+            {
+              proof: linear_arithmetic{
+                definitions: [Engine.Stage.Greedy::pick, Engine.Stage.Yarn::yarnScale]
+              },
+              binders: [],
+              constructor: zero
+            },
+            {
+              proof: linear_arithmetic{definitions: [Engine.Stage.Greedy::below]},
+              binders: [more, inner],
+              constructor: succ
+            }
+          ],
+          generalizing: [],
+          scrutinee: before
+        },
+        binders: [rest, hypothesis],
+        constructor: succ
+      }
+    ],
+    generalizing: [before],
+    scrutinee: past
+  },
+  axioms: [Quot.sound, propext]
+}
+
+theorem{
+  name: yarn_row_0,
+  parameters: [],
+  statement: ((cons (Engine.Stage.Yarn::yarn 1000000 128 0 4 17 34) (cons (Engine.Stage.Yarn::yarn 1000000 128 16 4 17 34) (cons (Engine.Stage.Yarn::yarn 1000000 128 17 4 17 34) (cons (Engine.Stage.Yarn::yarn 1000000 128 18 4 17 34) (cons (Engine.Stage.Yarn::yarn 1000000 128 25 4 17 34) (cons (Engine.Stage.Yarn::yarn 1000000 128 33 4 17 34) (cons (Engine.Stage.Yarn::yarn 1000000 128 34 4 17 34) (cons (Engine.Stage.Yarn::yarn 1000000 128 63 4 17 34) (nil Nat))))))))) = (cons 2935890503282001200 (cons 92841009512291723 (cons 74815202219369706 (cons 57629426547468324 (cons 8608621590062577 (cons 695842478292037 (cons 476628341287592 (cons 910814346739 (nil Nat)))))))))),
+  proof: reflexivity{},
+  axioms: []
+}
+
+theorem{
+  name: yarn_attention_row_0,
+  parameters: [],
+  statement: ((cons (Engine.Stage.Yarn::yarnAttention 4) (cons (Engine.Stage.Yarn::yarnAttention 1) (cons (Engine.Stage.Yarn::yarnAttention 32) (nil Nat)))) = (cons 1222594048 (cons 1073741824 (cons 1445872383 (nil Nat))))),
+  proof: reflexivity{},
+  axioms: []
+}
+\end{semanticmodule}
+\end{lexlean}

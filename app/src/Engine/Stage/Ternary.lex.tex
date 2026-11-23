@@ -1,0 +1,153 @@
+\begin{lexlean}{Engine.Stage.Ternary}
+\useglossary{lexlean.std.bool@1.2.0}
+\useglossary{lexlean.std.nat@1.2.0}
+\importmodule{Engine.Stage.Attention}
+\importmodule{Engine.Stage.Greedy}
+\importmodule{Engine.Stage.Head}
+\importmodule{Engine.Stage.Requant}
+\title{Natural numbers}
+\begin{semanticmodule}
+definition{
+  name: ternaryBit,
+  parameters: [plane : (List Nat), g : Nat],
+  result: Nat,
+  body: (prim remainder (prim quotient (Engine.Stage.Greedy::nth plane (prim quotient g 32 0 : Nat)) (Engine.Stage.Attention::attentionPowTwo (prim remainder g 32 0 : Nat)) 0 : Nat) 2 0 : Nat)
+}
+
+definition{
+  name: ternaryDecode,
+  parameters: [signs : (List Nat), nonzeros : (List Nat), g : Nat],
+  result: Nat,
+  body: (Engine.Stage.Greedy::pick (ternaryBit nonzeros g) (Engine.Stage.Greedy::pick (ternaryBit signs g) 2 0) 1)
+}
+
+definition{
+  name: ternaryDecodeFrom,
+  parameters: [signs : (List Nat), nonzeros : (List Nat), g : Nat, remaining : Nat],
+  result: (List Nat),
+  body: (match remaining
+    | Nat.zero => (nil Nat)
+    | Nat.succ rest => (cons (ternaryDecode signs nonzeros g) (ternaryDecodeFrom signs nonzeros (g + 1) rest))),
+  recursive_argument: remaining
+}
+
+definition{
+  name: ternaryTermNeg,
+  parameters: [
+    codes : (List Nat),
+    signs : (List Nat),
+    nonzeros : (List Nat),
+    scales : (List Nat),
+    columns : Nat,
+    row : Nat,
+    k : Nat
+  ],
+  result: Nat,
+  body: (prim remainder (((Engine.Stage.Head::codeNeg (Engine.Stage.Greedy::nth codes k)) + (Engine.Stage.Greedy::below (ternaryDecode signs nonzeros ((prim multiply row columns : Nat) + k)) 1)) + (Engine.Stage.Head::headWeightNeg 1 scales ((prim multiply row (prim quotient columns 128 0 : Nat) : Nat) + (prim quotient k 128 0 : Nat)))) 2 0 : Nat)
+}
+
+definition{
+  name: ternaryTermSize,
+  parameters: [
+    codes : (List Nat),
+    powers : (List Nat),
+    signs : (List Nat),
+    nonzeros : (List Nat),
+    scales : (List Nat),
+    columns : Nat,
+    row : Nat,
+    k : Nat
+  ],
+  result: Nat,
+  body: (prim multiply (prim multiply (prim multiply (Engine.Stage.Head::codeSize (Engine.Stage.Greedy::nth codes k)) ((prim subtract (ternaryDecode signs nonzeros ((prim multiply row columns : Nat) + k)) 1 : Nat) + (prim subtract 1 (ternaryDecode signs nonzeros ((prim multiply row columns : Nat) + k)) : Nat)) : Nat) (Engine.Stage.Head::headWeightSize 1 scales ((prim multiply row (prim quotient columns 128 0 : Nat) : Nat) + (prim quotient k 128 0 : Nat))) : Nat) (Engine.Stage.Attention::attentionPowTwo (Engine.Stage.Head::powerShift (Engine.Stage.Greedy::nth powers (prim quotient k 32 0 : Nat)))) : Nat)
+}
+
+definition{
+  name: ternarySumPos,
+  parameters: [
+    codes : (List Nat),
+    powers : (List Nat),
+    signs : (List Nat),
+    nonzeros : (List Nat),
+    scales : (List Nat),
+    columns : Nat,
+    row : Nat,
+    k : Nat,
+    remaining : Nat
+  ],
+  result: Nat,
+  body: (match remaining
+    | Nat.zero => 0
+    | Nat.succ rest => ((Engine.Stage.Greedy::pick (ternaryTermNeg codes signs nonzeros scales columns row k) 0 (ternaryTermSize codes powers signs nonzeros scales columns row k)) + (ternarySumPos codes powers signs nonzeros scales columns row (k + 1) rest))),
+  recursive_argument: remaining
+}
+
+definition{
+  name: ternarySumNeg,
+  parameters: [
+    codes : (List Nat),
+    powers : (List Nat),
+    signs : (List Nat),
+    nonzeros : (List Nat),
+    scales : (List Nat),
+    columns : Nat,
+    row : Nat,
+    k : Nat,
+    remaining : Nat
+  ],
+  result: Nat,
+  body: (match remaining
+    | Nat.zero => 0
+    | Nat.succ rest => ((Engine.Stage.Greedy::pick (ternaryTermNeg codes signs nonzeros scales columns row k) (ternaryTermSize codes powers signs nonzeros scales columns row k) 0) + (ternarySumNeg codes powers signs nonzeros scales columns row (k + 1) rest))),
+  recursive_argument: remaining
+}
+
+definition{
+  name: ternaryRowAt,
+  parameters: [
+    codes : (List Nat),
+    powers : (List Nat),
+    signs : (List Nat),
+    nonzeros : (List Nat),
+    scales : (List Nat),
+    columns : Nat,
+    row : Nat
+  ],
+  result: Nat,
+  body: (Engine.Stage.Attention::signedRound (ternarySumPos codes powers signs nonzeros scales columns row 0 columns) (ternarySumNeg codes powers signs nonzeros scales columns row 0 columns) 349)
+}
+
+definition{
+  name: ternaryRowsFrom,
+  parameters: [
+    codes : (List Nat),
+    powers : (List Nat),
+    signs : (List Nat),
+    nonzeros : (List Nat),
+    scales : (List Nat),
+    columns : Nat,
+    row : Nat,
+    remaining : Nat
+  ],
+  result: (List Nat),
+  body: (match remaining
+    | Nat.zero => (nil Nat)
+    | Nat.succ rest => (cons (ternaryRowAt codes powers signs nonzeros scales columns row) (ternaryRowsFrom codes powers signs nonzeros scales columns (row + 1) rest))),
+  recursive_argument: remaining
+}
+
+definition{
+  name: ternaryProduct,
+  parameters: [
+    input : (List Nat),
+    signs : (List Nat),
+    nonzeros : (List Nat),
+    scales : (List Nat),
+    rows : Nat,
+    columns : Nat
+  ],
+  result: (List Nat),
+  body: (ternaryRowsFrom (Engine.Stage.Requant::codes input (prim quotient columns 32 0 : Nat)) (Engine.Stage.Requant::powers input (prim quotient columns 32 0 : Nat)) signs nonzeros scales columns 0 rows)
+}
+\end{semanticmodule}
+\end{lexlean}

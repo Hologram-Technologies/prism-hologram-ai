@@ -1,0 +1,143 @@
+\begin{lexlean}{Proofs.StageTernary}
+\useglossary{lexlean.std.bool@1.2.0}
+\useglossary{lexlean.std.nat@1.2.0}
+\importmodule{Engine.Stage.Attention}
+\importmodule{Engine.Stage.Greedy}
+\importmodule{Engine.Stage.Ternary}
+\importmodule{Engine.Word}
+\importmodule{Proofs.StageBinary32}
+\title{Natural numbers}
+\begin{semanticmodule}
+theorem{
+  name: ternary_pick_within,
+  parameters: [nonzero : Nat, sign : Nat],
+  statement: ((Engine.Stage.Greedy::pick nonzero (Engine.Stage.Greedy::pick sign 2 0) 1) <= 2),
+  proof: induction{
+    branches: [
+      {
+        proof: linear_arithmetic{definitions: [Engine.Stage.Greedy::pick]},
+        binders: [],
+        constructor: zero
+      },
+      {
+        proof: induction{
+          branches: [
+            {
+              proof: linear_arithmetic{definitions: [Engine.Stage.Greedy::pick]},
+              binders: [],
+              constructor: zero
+            },
+            {
+              proof: linear_arithmetic{definitions: [Engine.Stage.Greedy::pick]},
+              binders: [more, inner],
+              constructor: succ
+            }
+          ],
+          generalizing: [],
+          scrutinee: sign
+        },
+        binders: [rest, hypothesis],
+        constructor: succ
+      }
+    ],
+    generalizing: [],
+    scrutinee: nonzero
+  },
+  axioms: [Quot.sound, propext]
+}
+
+theorem{
+  name: ternary_decode_within,
+  parameters: [signs : (List Nat), nonzeros : (List Nat), g : Nat],
+  statement: ((Engine.Stage.Ternary::ternaryDecode signs nonzeros g) <= 2),
+  proof: simplify{definitions: [ternary_pick_within, Engine.Stage.Ternary::ternaryDecode]},
+  axioms: [Quot.sound, propext]
+}
+
+theorem{
+  name: ternary_row_is_word,
+  parameters: [
+    codes : (List Nat),
+    powers : (List Nat),
+    signs : (List Nat),
+    nonzeros : (List Nat),
+    scales : (List Nat),
+    columns : Nat,
+    row : Nat
+  ],
+  statement: ((Engine.Stage.Ternary::ternaryRowAt codes powers signs nonzeros scales columns row) <= 4286578688),
+  proof: simplify{
+    definitions: [
+      Engine.Stage.Attention::signedRound,
+      Engine.Stage.Ternary::ternaryRowAt,
+      Proofs.StageBinary32::binary32_round_is_word
+    ]
+  },
+  axioms: [Quot.sound, propext]
+}
+
+theorem{
+  name: ternary_count,
+  parameters: [
+    codes : (List Nat),
+    powers : (List Nat),
+    signs : (List Nat),
+    nonzeros : (List Nat),
+    scales : (List Nat),
+    columns : Nat,
+    row : Nat,
+    n : Nat
+  ],
+  statement: ((Engine.Stage.Greedy::greedySize (Engine.Stage.Ternary::ternaryRowsFrom codes powers signs nonzeros scales columns row n)) = n),
+  proof: induction{
+    branches: [
+      {
+        proof: simplify{
+          definitions: [Engine.Stage.Greedy::greedySize, Engine.Stage.Ternary::ternaryRowsFrom]
+        },
+        binders: [],
+        constructor: zero
+      },
+      {
+        proof: simplify{
+          definitions: [
+            hypothesis,
+            Engine.Stage.Greedy::greedySize,
+            Engine.Stage.Ternary::ternaryRowsFrom
+          ]
+        },
+        binders: [rest, hypothesis],
+        constructor: succ
+      }
+    ],
+    generalizing: [row],
+    scrutinee: n
+  },
+  axioms: [propext]
+}
+
+theorem{
+  name: ternary_row_0,
+  parameters: [],
+  statement: ((Engine.Stage.Ternary::ternaryProduct (Engine.Word::joined (cons 1073173723 (cons 1074472339 (cons 1036765338 (cons 0 (cons 3218190975 (cons 1027638511 (cons 3217309290 (cons 3221876613 (cons 1050219092 (cons 1045224711 (cons 1062328325 (cons 3215948672 (cons 1005978891 (cons 3183928062 (cons 3222310721 (cons 1062115142 (cons 1056329310 (cons 1080384209 (cons 1050403165 (cons 3193848643 (cons 1072476283 (cons 1050192883 (cons 1068402865 (cons 3205258871 (cons 1051168339 (cons 1069853142 (cons 1065725423 (cons 1044731224 (cons 3218066843 (cons 1059780373 (cons 1038884839 (cons 1066030188 (nil Nat))))))))))))))))))))))))))))))))) (Engine.Word::joined (cons 1051070752 (cons 1070657149 (cons 3181274277 (cons 1050352576 (cons 1065354597 (cons 3218124429 (cons 3206167759 (cons 3208643279 (cons 2147483648 (cons 3188630230 (cons 1064989659 (cons 1064163084 (cons 3201807863 (cons 3222593886 (cons 1069105155 (cons 3206307090 (cons 1065998593 (cons 3220872288 (cons 3207081851 (cons 1072779080 (cons 1074356315 (cons 3220836978 (cons 3221218855 (cons 3179805432 (cons 1066128004 (cons 1047955714 (cons 1055465801 (cons 3216890698 (cons 1063343097 (cons 1071017863 (cons 3207023706 (cons 3221855591 (nil Nat))))))))))))))))))))))))))))))))) (Engine.Word::joined (cons 3213996432 (cons 1066548484 (cons 3223744344 (cons 3188531052 (cons 3216918026 (cons 3192482857 (cons 3199978214 (cons 1019402529 (cons 1074797996 (cons 1059163525 (cons 1073744211 (cons 3193517502 (cons 3208128840 (cons 1058109080 (cons 3230146098 (cons 3178566574 (cons 1047922003 (cons 3219990779 (cons 1060262133 (cons 3210133504 (cons 3228308185 (cons 3198407706 (cons 3216764986 (cons 3209160872 (cons 3194611884 (cons 1072705521 (cons 1042182020 (cons 3173975044 (cons 1058365617 (cons 3224237563 (cons 1072568978 (cons 3218001146 (nil Nat))))))))))))))))))))))))))))))))) (cons 1059626189 (cons 3218626436 (cons 3216735285 (cons 3206032559 (cons 1077280234 (cons 1065743258 (cons 3211264751 (cons 3201980841 (cons 3218936205 (cons 3176259853 (cons 3210481488 (cons 1066048060 (cons 3221374795 (cons 3204481220 (cons 3215043176 (cons 3213491701 (cons 1065913091 (cons 1044513138 (cons 1063303018 (cons 1071926632 (cons 1071429543 (cons 3221467438 (cons 1062089184 (cons 3223917807 (cons 3183750544 (cons 1077427264 (cons 3197418196 (cons 3205350667 (cons 1048760424 (cons 1021070833 (cons 1025729620 (cons 3213977117 (nil Nat)))))))))))))))))))))))))))))))))))) (cons 470250062 (cons 3424324670 (cons 2683504527 (cons 792894693 (cons 1479284937 (cons 1246761692 (cons 298566280 (cons 719279514 (nil Nat))))))))) (cons 685586411 (cons 1096144879 (cons 2265081540 (cons 4088626994 (cons 722177042 (cons 2820318218 (cons 1172158589 (cons 2784009827 (nil Nat))))))))) (cons 1027256721 (cons 1023808825 (nil Nat))) 2 128) = (cons 1058958406 (cons 3193124883 (nil Nat)))),
+  proof: reflexivity{},
+  axioms: []
+}
+
+theorem{
+  name: ternary_row_1,
+  parameters: [],
+  statement: ((Engine.Stage.Ternary::ternaryProduct (Engine.Word::joined (cons 1080063689 (cons 3212740913 (cons 1058512968 (cons 0 (cons 1067473209 (cons 3221658176 (cons 3206497876 (cons 3213903813 (cons 3217970265 (cons 3215066080 (cons 3208955985 (cons 3202105844 (cons 3215857231 (cons 1059196279 (cons 3209838191 (cons 3231284900 (cons 1071946884 (cons 3205921709 (cons 3213801793 (cons 1053696047 (cons 1051760296 (cons 1034040231 (cons 3215199893 (cons 1049830612 (cons 3222509593 (cons 1074434807 (cons 3220372505 (cons 3198068718 (cons 1022043671 (cons 1051206274 (cons 3200082173 (cons 1060728118 (nil Nat))))))))))))))))))))))))))))))))) (Engine.Word::joined (cons 3232659228 (cons 3199438996 (cons 3202240841 (cons 3210242258 (cons 1074165424 (cons 3218374298 (cons 3198395245 (cons 3226470890 (cons 2147483648 (cons 3223911425 (cons 3223584713 (cons 1079429490 (cons 1063071319 (cons 3193433536 (cons 1031074025 (cons 3222804409 (cons 3219465775 (cons 1055046100 (cons 3227122363 (cons 1046158990 (cons 3224710611 (cons 3161791493 (cons 3220279800 (cons 1075701856 (cons 1068267124 (cons 3212548228 (cons 3225727447 (cons 3216128913 (cons 3197205337 (cons 3218781457 (cons 1047513981 (cons 1067939383 (nil Nat))))))))))))))))))))))))))))))))) (Engine.Word::joined (cons 3197122177 (cons 3210471353 (cons 1065225838 (cons 3206930701 (cons 1066159023 (cons 3207507458 (cons 1074849132 (cons 3206486285 (cons 3219639415 (cons 3175485732 (cons 3214176084 (cons 3218090793 (cons 3200687596 (cons 1064473300 (cons 3227471183 (cons 3196434871 (cons 3201913725 (cons 3201606548 (cons 1065630914 (cons 3221985530 (cons 1062295560 (cons 3205052770 (cons 3163302058 (cons 3204812935 (cons 3207574920 (cons 3212534258 (cons 1055228004 (cons 1078057375 (cons 1068976201 (cons 1066435740 (cons 1060036060 (cons 3211038226 (nil Nat))))))))))))))))))))))))))))))))) (Engine.Word::joined (cons 1061327293 (cons 1077925918 (cons 3221683209 (cons 1066273043 (cons 1068662925 (cons 1049685739 (cons 1065829917 (cons 1073551938 (cons 1078922305 (cons 1072535197 (cons 1075397226 (cons 1053092374 (cons 1066549385 (cons 1042046397 (cons 1051594864 (cons 3209623276 (cons 1064184202 (cons 1074177802 (cons 3198921146 (cons 1050034826 (cons 1062968735 (cons 3176991196 (cons 1068224278 (cons 1050632461 (cons 3219974530 (cons 3218178084 (cons 1065613964 (cons 1063466467 (cons 1070438964 (cons 1050753742 (cons 1048348966 (cons 3223110844 (nil Nat))))))))))))))))))))))))))))))))) (Engine.Word::joined (cons 1073976300 (cons 3216646910 (cons 1069734702 (cons 3219410434 (cons 3213313092 (cons 1044047772 (cons 3207722350 (cons 3213743599 (cons 1067954338 (cons 1064981479 (cons 1057857658 (cons 3205368985 (cons 3215271450 (cons 3208853155 (cons 3210023677 (cons 3181314029 (cons 1066399160 (cons 3197428537 (cons 3214767130 (cons 3212292991 (cons 1072939427 (cons 1046341421 (cons 1051109766 (cons 1053486863 (cons 1063165409 (cons 1044288536 (cons 1071686438 (cons 1067087900 (cons 3230223909 (cons 3194238731 (cons 1083036776 (cons 3220779178 (nil Nat))))))))))))))))))))))))))))))))) (Engine.Word::joined (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (cons 0 (nil Nat))))))))))))))))))))))))))))))))) (Engine.Word::joined (cons 3217810736 (cons 1063704938 (cons 1049542319 (cons 1058718023 (cons 1055801108 (cons 3215813062 (cons 3226925069 (cons 3201340836 (cons 3212051546 (cons 3209375899 (cons 1069041618 (cons 3189321977 (cons 1074851753 (cons 1049328946 (cons 1065617893 (cons 1061344026 (cons 1067100601 (cons 3220285158 (cons 1070686194 (cons 1042678057 (cons 3216735858 (cons 1064026222 (cons 1057276430 (cons 1073164631 (cons 1066171068 (cons 1057782099 (cons 3223108282 (cons 1075899052 (cons 1074707873 (cons 1066727879 (cons 1060184949 (cons 1072284681 (nil Nat))))))))))))))))))))))))))))))))) (cons 3215362847 (cons 1065790098 (cons 1024102779 (cons 3217060613 (cons 1057828741 (cons 1057456072 (cons 1076074695 (cons 1068842738 (cons 3222922370 (cons 3225183973 (cons 3186759243 (cons 3198198197 (cons 3216229212 (cons 3222011339 (cons 3197456995 (cons 3219015695 (cons 3213148891 (cons 1067812950 (cons 1052193766 (cons 3213945000 (cons 3218591262 (cons 3197106841 (cons 1076260409 (cons 3208825144 (cons 1076242892 (cons 3214355602 (cons 3198252649 (cons 1065707342 (cons 3214175658 (cons 1034391174 (cons 3221359892 (cons 1065236712 (nil Nat)))))))))))))))))))))))))))))))))))))))) (cons 3945272047 (cons 362112541 (cons 2516423820 (cons 3125880991 (cons 3512652964 (cons 2472831968 (cons 412090569 (cons 305629285 (nil Nat))))))))) (cons 1529254150 (cons 756491435 (cons 4285295131 (cons 2341891740 (cons 629217189 (cons 3463051144 (cons 1790005118 (cons 3857760246 (nil Nat))))))))) (cons 1012570183 (cons 3161090527 (nil Nat))) 1 256) = (cons 3154969578 (nil Nat))),
+  proof: reflexivity{},
+  axioms: []
+}
+
+theorem{
+  name: ternary_decode_row_0,
+  parameters: [],
+  statement: ((cons (Engine.Stage.Ternary::ternaryDecode (cons 470250062 (cons 3424324670 (cons 2683504527 (cons 792894693 (cons 1479284937 (cons 1246761692 (cons 298566280 (cons 719279514 (nil Nat))))))))) (cons 685586411 (cons 1096144879 (cons 2265081540 (cons 4088626994 (cons 722177042 (cons 2820318218 (cons 1172158589 (cons 2784009827 (nil Nat))))))))) 0) (cons (Engine.Stage.Ternary::ternaryDecode (cons 470250062 (cons 3424324670 (cons 2683504527 (cons 792894693 (cons 1479284937 (cons 1246761692 (cons 298566280 (cons 719279514 (nil Nat))))))))) (cons 685586411 (cons 1096144879 (cons 2265081540 (cons 4088626994 (cons 722177042 (cons 2820318218 (cons 1172158589 (cons 2784009827 (nil Nat))))))))) 1) (cons (Engine.Stage.Ternary::ternaryDecode (cons 470250062 (cons 3424324670 (cons 2683504527 (cons 792894693 (cons 1479284937 (cons 1246761692 (cons 298566280 (cons 719279514 (nil Nat))))))))) (cons 685586411 (cons 1096144879 (cons 2265081540 (cons 4088626994 (cons 722177042 (cons 2820318218 (cons 1172158589 (cons 2784009827 (nil Nat))))))))) 31) (cons (Engine.Stage.Ternary::ternaryDecode (cons 470250062 (cons 3424324670 (cons 2683504527 (cons 792894693 (cons 1479284937 (cons 1246761692 (cons 298566280 (cons 719279514 (nil Nat))))))))) (cons 685586411 (cons 1096144879 (cons 2265081540 (cons 4088626994 (cons 722177042 (cons 2820318218 (cons 1172158589 (cons 2784009827 (nil Nat))))))))) 32) (cons (Engine.Stage.Ternary::ternaryDecode (cons 470250062 (cons 3424324670 (cons 2683504527 (cons 792894693 (cons 1479284937 (cons 1246761692 (cons 298566280 (cons 719279514 (nil Nat))))))))) (cons 685586411 (cons 1096144879 (cons 2265081540 (cons 4088626994 (cons 722177042 (cons 2820318218 (cons 1172158589 (cons 2784009827 (nil Nat))))))))) 77) (cons (Engine.Stage.Ternary::ternaryDecode (cons 470250062 (cons 3424324670 (cons 2683504527 (cons 792894693 (cons 1479284937 (cons 1246761692 (cons 298566280 (cons 719279514 (nil Nat))))))))) (cons 685586411 (cons 1096144879 (cons 2265081540 (cons 4088626994 (cons 722177042 (cons 2820318218 (cons 1172158589 (cons 2784009827 (nil Nat))))))))) 127) (cons (Engine.Stage.Ternary::ternaryDecode (cons 470250062 (cons 3424324670 (cons 2683504527 (cons 792894693 (cons 1479284937 (cons 1246761692 (cons 298566280 (cons 719279514 (nil Nat))))))))) (cons 685586411 (cons 1096144879 (cons 2265081540 (cons 4088626994 (cons 722177042 (cons 2820318218 (cons 1172158589 (cons 2784009827 (nil Nat))))))))) 128) (cons (Engine.Stage.Ternary::ternaryDecode (cons 470250062 (cons 3424324670 (cons 2683504527 (cons 792894693 (cons 1479284937 (cons 1246761692 (cons 298566280 (cons 719279514 (nil Nat))))))))) (cons 685586411 (cons 1096144879 (cons 2265081540 (cons 4088626994 (cons 722177042 (cons 2820318218 (cons 1172158589 (cons 2784009827 (nil Nat))))))))) 255) (nil Nat))))))))) = (cons 0 (cons 2 (cons 1 (cons 0 (cons 0 (cons 0 (cons 1 (cons 0 (nil Nat)))))))))),
+  proof: reflexivity{},
+  axioms: []
+}
+nd{semanticmodule}
+nd{lexlean}
