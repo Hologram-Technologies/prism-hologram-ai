@@ -184,7 +184,7 @@ async function open({ compiled, slices, shared, rowsAt, kernels, port }) {
     const parts = [];
     const size = s.kind === 1 ? s.rows : HEAD_ROWS;
     for (let at = 0; at < s.rows; at += size) {
-      const rowsHere = Math.min(size, s.rows - at);
+      const rowsHere = s.rows - at < size ? s.rows - at : size;
       const registers = empty(rowsHere * 12), rows = empty(rowsHere);
       const finish = await step(kernels.finish, rowsHere, [empty(1), empty(1), empty(1), registers, rows]);
       let steps;
