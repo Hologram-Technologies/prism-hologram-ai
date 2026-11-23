@@ -3332,3 +3332,18 @@ Planted on 2026-11-21:
 | --- | --- |
 | `slices_written` ignoring the range (`if false && !numbers.contains(&number)`) | rejected: `layer 0's slices` |
 | none | passed, with EN-52 and EN-112 |
+
+## EN-121, a product the helpers refuse is answered by the model
+
+When the engine's helpers answer a step's products (GP-52: the page's WebGPU worker), a product they do not write, for example after a lost GPU device, used to fail the whole step as `Decode(Elsewhere)`. Worse, it failed after earlier layers had already added their keys and values. `Asked::product` now computes such a product itself, as `Whole` does, from the model the step already reads. So the token goes on, slower on the CPU but the same bits, and no half-written step is left. A helper's answer of the wrong length is still refused (FL-80).
+
+The engine's bytes change, so decision 80 seals the new module: `blake3:45c592865f6e1935458aaeddb32687a67a542459d17fea30f16541912469d560`, 2,063,552 bytes, built by `just engine-build` and checked by `xtask engine-seal` (EN-90).
+
+### The gate: `cargo test -p repo-conformance --test engine engine_en_121`
+
+`engine_en_121` steps GP-19's Qwen3 fixture through its prompt twice: once with `step`, and once with helpers that refuse every product, as a lost device does. It requires the same logits, bit for bit, and that the helpers were asked.
+
+| Planted | Result |
+| --- | --- |
+| `Asked` refusing again (`return Err(DecodeError::Elsewhere)`) | rejected: `a refused product is answered by the model itself: Elsewhere` |
+| none | passed, with FL-80 |

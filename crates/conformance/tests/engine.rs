@@ -12931,3 +12931,29 @@ fn engine_en_113() {
     assert_eq!(slices(7, 7, layers), second, "layer 1's slices once held");
     assert_eq!(wasm::decode_clear(), 0);
 }
+
+/// `EN-121`: A product the engine's helpers do not answer, a lost GPU device among the causes, is computed by the decoding module from the model it already reads, so the token goes on rather than failing: on GP-19's Qwen3 fixture, steps whose every product the helpers refuse give step's logits for every prompt id, bit for bit, and the helpers were asked
+#[test]
+fn engine_en_121() {
+    use hologram_ai_cpu_decode as decode;
+    let fixture = en_49_fixture("qwen3");
+    let (nodes, initializers) = en_49_graph(&fixture.graph);
+    let model =
+        decode::read(&nodes, &initializers, en_49_config(&fixture)).expect("the model reads");
+    let asked = std::cell::Cell::new(0u32);
+    let mut lost = decode::Asked(|_number: u32, _input: &[u8], _rows: &mut [u8]| {
+        asked.set(asked.get() + 1);
+        false
+    });
+    let (mut plain, mut refused) = (decode::Session::new(&model), decode::Session::new(&model));
+    for &id in &fixture.prompt {
+        let want = decode::step(&model, &mut plain, id).expect("the prompt steps");
+        let got = decode::step_with(&model, &mut refused, id, &mut lost)
+            .expect("a refused product is answered by the model itself");
+        assert_eq!(
+            got, want,
+            "prompt id {id}: a refused product's logits differ from step's"
+        );
+    }
+    assert!(asked.get() > 0, "the helpers were never asked");
+}
