@@ -78,7 +78,7 @@ function described(result, device, label) {
   const { run } = n;
   const parts = [`load ${fixed(run.loadSeconds, 1)} s ${run.load === "cold" ? `cold, ${mb(n.download)} MB downloaded` : "from this browser's copy"}`];
   if (run.cold) parts.push(`first token ${ms(run.cold.firstToken)} ms on the first turn`);
-  if (run.short) parts.push(`warm first token ${ms(run.short.firstToken)} ms and ${fixed(run.short.tokensPerSecond, 1)} tokens per second (median of ${run.short.runs.length} after one warm-up, ${run.promptTokens?.short ?? "?"}-token prompt, up to 128 tokens)`);
+  if (run.short) parts.push(`warm first token ${ms(run.short.firstToken)} ms and ${fixed(run.short.tokensPerSecond, 1)} tokens per second (median of ${run.short.runs.length} after one warm-up, ${run.promptTokens?.short ?? "?"}-token prompt, up to ${run.shortLeg?.max_new_tokens ?? 128} tokens)`);
   if (run.long) parts.push(`${run.promptTokens?.long ?? "?"}-token prompt: first token ${ms(run.long.firstToken)} ms, ${fixed(run.long.tokensPerSecond, 1)} tokens per second (median of ${run.long.runs.length})`);
   return `${label}: ${parts.join(", ")}`;
 }
@@ -111,9 +111,9 @@ async function speed(machineId, hologramPath, transformersPath, bounds) {
       `Rows 11 and 16 of milestone 2 on ${h.model} q4f16, ${h.machine}, ${h.date.slice(0, 10)}, on the published page ${h.page} (holo sha256 ${short(h.deploy.holoSha256)}, engine.wasm ${short(h.deploy.engineWasmSha256)}), protocol m2-speed/1 (crates/conformance/bench/speed-run.mjs), one browser profile per library holding nothing at the start.`,
       `${described(h, "webgpu", webgpuLabel)}.`,
       `${described(h, "wasm", "this engine's integer CPU engine (device wasm)")}.`,
-      `${described(t, "webgpu", `transformers.js ${t.library.split("@").pop()} on WebGPU, same page, same code`)}.`,
+      `${described(t, "webgpu", `transformers.js ${t.library.split("@").pop()} on WebGPU, same page, same code, measured ${t.date.slice(0, 10)}`)}.`,
       `${described(t, "wasm", `transformers.js on wasm`)}.`,
-      h.guest ? `Guest call overhead ${fixed(h.guest.microseconds, 1)} µs warm (median of ${h.guest.batches} batches of ${h.guest.calls} calls on a ${h.guest.requestBytes}-byte request, page not cross-origin isolated); holo ${h.guest.holoBytes} bytes.` : "",
+      h.guest ? `Guest call overhead ${fixed(h.guest.microseconds, 1)} µs warm (median of ${h.guest.batches} batches of ${h.guest.calls} calls on a ${h.guest.requestBytes}-byte request, page ${h.environment?.crossOriginIsolated ? "" : "not "}cross-origin isolated); holo ${h.guest.holoBytes} bytes.` : "",
       `Row 16, judged on ${webgpuInteger ? "the integer WebGPU engine" : "the integer CPU engine, since the page's WebGPU engine is not integer yet"}: ${verdicts.join("; ")}.`,
     ].filter(Boolean).join(" "),
   });

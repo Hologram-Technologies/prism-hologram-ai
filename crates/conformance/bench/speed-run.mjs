@@ -114,7 +114,9 @@ function counted(run, encode) {
 // in the download; `counter` imports transformers.js, whose tokenizer counts
 // every reply once the timed turns are over; `legs` names which of short and
 // long run.
-export async function measure({ library, counter, model, device, dtype, legs = ["short", "long"], onStatus = () => {} }) {
+// `tokens` and `runs`, when given, replace the short leg's length and count
+// (a shorter run for the same figures); the record names what was used.
+export async function measure({ library, counter, model, device, dtype, legs = ["short", "long"], tokens, runs: count, onStatus = () => {} }) {
   const downloads = countDownloads();
   const t0 = performance.now();
   const lib = await library();
@@ -123,7 +125,9 @@ export async function measure({ library, counter, model, device, dtype, legs = [
   downloads.stop();
   const result = { protocol: PROTOCOL.name, model, device, dtype, loadSeconds, downloadBytes: { ...downloads.bytes } };
   onStatus(`loaded in ${loadSeconds.toFixed(1)} s`);
-  const { short, long } = PROTOCOL;
+  const short = { ...PROTOCOL.short, ...(tokens ? { max_new_tokens: tokens } : {}), ...(count ? { runs: count } : {}) };
+  const { long } = PROTOCOL;
+  result.shortLeg = { max_new_tokens: short.max_new_tokens, warmup: short.warmup, runs: short.runs };
   if (legs.includes("short")) {
     result.cold = await turn(generator, short.prompt, short.max_new_tokens);
     onStatus(`cold first token ${result.cold.firstToken?.toFixed(3)} s`);
