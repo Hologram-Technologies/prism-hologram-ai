@@ -83,6 +83,8 @@ function slicesOf(bytes) {
 // whose row the dense kernel walks up to DENSE_WIDTH inputs (Engine.Gpu's
 // denseAccumulate).
 export const DENSE_WIDTH = 2048;
+// The head's rows a submission: Llama 3.2's 128256 rows go as eight.
+export const HEAD_ROWS = 16384;
 export const onGpu = (s) => (s.kind === 1 && s.block === 32 && s.scaleKind === 2 && s.packed === 0 && s.start === 0 && PRINTED.includes(s.columns))
   || (s.kind === 2 && s.start === 0 && s.columns % 32 === 0 && s.columns <= DENSE_WIDTH);
 
@@ -99,6 +101,10 @@ async function open({ compiled, slices, shared, rowsAt, kernels, port }) {
   const device = await adapter.requestDevice({ requiredLimits: { maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize, maxBufferSize: adapter.limits.maxBufferSize } });
   const errors = [];
   device.addEventListener("uncapturederror", (event) => errors.push(String(event.error.message)));
+  // A lost device answers nothing more: every later product is refused by
+  // that name, not by whichever call happened to be waiting on it.
+  let lost = null;
+  device.lost.then((info) => { lost = `GPU device lost: ${info.reason ?? "unknown"}, ${info.message}`; });
   const control = new Int32Array(shared, 0, CONTROL / 4);
   const bytes = new Uint8Array(shared);
 
@@ -171,28 +177,37 @@ async function open({ compiled, slices, shared, rowsAt, kernels, port }) {
   const placeGpu = async (gpuSide) => { for (const s of gpuSide) {
     const units = s.columns / 32;
     const shared = await inputOf(s.columns);
-    const registers = empty(s.rows * 12), rows = empty(s.rows);
     const read = device.createBuffer({ size: 4 * s.rows, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
-    const finish = await step(kernels.finish, s.rows, [empty(1), empty(1), empty(1), registers, rows]);
-    let steps;
-    if (s.kind === 1) {
-      const codes = buffer(words(s.codes)), scales = buffer(words(s.scales)), sums = empty(s.rows * units);
-      steps = [
-        shared.quantise,
-        await step(kernels.sums, s.rows * units, [shared.codes, codes, empty(1), sums, buffer(new Uint32Array([units, s.columns]))]),
-        await step(kernels.accumulate, s.rows, [sums, scales, shared.powers, registers, rows, buffer(new Uint32Array([units]))]),
-        finish,
-      ];
-    } else {
-      // Each input's code times its half weight, placed in the row's register
-      // at its group's power: the dense kernel reads the codes themselves.
-      steps = [
-        shared.quantise,
-        await step(kernels.dense, s.rows, [shared.codes, buffer(words(s.weights)), shared.powers, registers, rows, buffer(new Uint32Array([s.columns]))]),
-        finish,
-      ];
+    // One part a submission. The head is split by rows so that no single
+    // dispatch runs long enough for the system's GPU timeout to reset the
+    // device (Windows' TDR); a q4 product is one part.
+    const parts = [];
+    const size = s.kind === 1 ? s.rows : HEAD_ROWS;
+    for (let at = 0; at < s.rows; at += size) {
+      const rowsHere = s.rows - at < size ? s.rows - at : size;
+      const registers = empty(rowsHere * 12), rows = empty(rowsHere);
+      const finish = await step(kernels.finish, rowsHere, [empty(1), empty(1), empty(1), registers, rows]);
+      let steps;
+      if (s.kind === 1) {
+        const codes = buffer(words(s.codes)), scales = buffer(words(s.scales)), sums = empty(s.rows * units);
+        steps = [
+          await step(kernels.sums, s.rows * units, [shared.codes, codes, empty(1), sums, buffer(new Uint32Array([units, s.columns]))]),
+          await step(kernels.accumulate, s.rows, [sums, scales, shared.powers, registers, rows, buffer(new Uint32Array([units]))]),
+          finish,
+        ];
+      } else {
+        // Each input's code times its half weight, placed in the row's
+        // register at its group's power: the dense kernel reads the codes
+        // themselves, these rows' halves only.
+        const halves = s.weights.subarray(2 * s.columns * at, 2 * s.columns * (at + rowsHere));
+        steps = [
+          await step(kernels.dense, rowsHere, [shared.codes, buffer(words(halves)), shared.powers, registers, rows, buffer(new Uint32Array([s.columns]))]),
+          finish,
+        ];
+      }
+      parts.push({ at, rows: rowsHere, registers, out: rows, steps });
     }
-    products.set(s.number, { rows: s.rows, columns: s.columns, shared, registers, out: rows, read, steps });
+    products.set(s.number, { rows: s.rows, columns: s.columns, shared, read, parts });
   } };
   await place(slices);
 
@@ -205,19 +220,24 @@ async function open({ compiled, slices, shared, rowsAt, kernels, port }) {
       return;
     }
     if (length !== 4 * p.columns) throw new Error(`product ${number}: ${length / 4} inputs, not ${p.columns}`);
+    if (lost) throw new Error(lost);
     device.queue.writeBuffer(p.shared.input, 0, bytes.slice(CONTROL, CONTROL + length));
-    const encoder = device.createCommandEncoder();
-    encoder.clearBuffer(p.registers);
-    for (const s of p.steps) {
-      const pass = encoder.beginComputePass();
-      pass.setPipeline(s.pipeline);
-      pass.setBindGroup(0, s.group);
-      pass.dispatchWorkgroups(s.workgroups);
-      pass.end();
-    }
-    encoder.copyBufferToBuffer(p.out, 0, p.read, 0, 4 * p.rows);
-    device.queue.submit([encoder.finish()]);
-    await p.read.mapAsync(GPUMapMode.READ);
+    const pass = (encoder, s) => {
+      const compute = encoder.beginComputePass();
+      compute.setPipeline(s.pipeline);
+      compute.setBindGroup(0, s.group);
+      compute.dispatchWorkgroups(s.workgroups);
+      compute.end();
+    };
+    p.parts.forEach((part, i) => {
+      const encoder = device.createCommandEncoder();
+      if (i === 0) pass(encoder, p.shared.quantise);
+      encoder.clearBuffer(part.registers);
+      for (const s of part.steps) pass(encoder, s);
+      encoder.copyBufferToBuffer(part.out, 0, p.read, 4 * part.at, 4 * part.rows);
+      device.queue.submit([encoder.finish()]);
+    });
+    await p.read.mapAsync(GPUMapMode.READ).catch((error) => { throw new Error(lost ?? String(error?.message ?? error)); });
     bytes.set(new Uint8Array(p.read.getMappedRange()), rowsAt);
     p.read.unmap();
     if (errors.length) throw new Error(`WebGPU: ${errors[0]}`);
