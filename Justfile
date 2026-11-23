@@ -83,7 +83,7 @@ app:
     (cd experience && lexlean fmt --check && lexlean lock --check && lexlean check)
     reuse=
     case "${PRISM_PROOF_EVENT:-}" in
-      pull_request|merge_group)
+      pull_request:*|merge_group:*)
         reuse=1
         ;;
     esac
