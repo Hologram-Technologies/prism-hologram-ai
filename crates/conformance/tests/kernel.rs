@@ -7934,3 +7934,64 @@ fn yarn_attention_reference(factor: u32) -> u64 {
     let rounded = q + u128::from(2 * r > d || (2 * r == d && q % 2 == 1));
     u64::try_from((1 << 30) + rounded).expect("a scale below 2^64")
 }
+
+/// `KN-112`: A token's row of a ternary embedding is defined in LexLean, not Rust: Engine.Stage.Ternary::ternaryRow reads each weight of row token of a ternary table by KN-110's ternaryDecode and gives its binary32 exactly, the weight times its group of 128's binary32 scale: the scale for +1, the scale with its sign flipped for -1, and +0 for 0 or a zero scale; Lean proves every value is a word and a row has hidden values, and evaluates rows that the kernel test replays through crates/exact's Dyadic and round_exact
+#[test]
+fn kernel_kn_112() {
+    use hologram_ai_exact::{round_exact, Dyadic};
+    assert_proofs_are_gated();
+    let proofs = model("app/src/Proofs/StageTernaryEmbedding.lex.tex");
+    for name in ["ternary_embedding_is_word", "ternary_embedding_count"] {
+        assert!(
+            proofs.contains(&format!("\n  name: {name},\n")),
+            "{name} is the stage's guarantee"
+        );
+    }
+    let mut wrong = Vec::new();
+    let mut rows = 0;
+    while proofs.contains(&format!("\n  name: ternary_embedding_row_{rows},\n")) {
+        let name = format!("ternary_embedding_row_{rows}");
+        let found = declaration(&proofs, &name);
+        assert!(
+            found.contains("proof: reflexivity{}") && found.contains("axioms: []"),
+            "{name} must be evaluated by Lean:\n{found}"
+        );
+        let statement = found
+            .split("statement: ((Engine.Stage.Ternary::ternaryRow ")
+            .nth(1)
+            .expect("an evaluation of a row");
+        let (signs, rest) = cons_list(statement);
+        let (nonzeros, rest) = cons_list(rest.trim_start());
+        let (scales, rest) = cons_list(rest.trim_start());
+        let (sizes, rest) = rest.trim_start().split_once(')').expect("token and hidden");
+        let s: Vec<usize> = sizes
+            .split_whitespace()
+            .map(|x| x.parse().expect("a size"))
+            .collect();
+        let (token, hidden) = (s[0], s[1]);
+        let expected = joined_list(rest.trim_start().strip_prefix("= ").expect("an equation")).0;
+        let bit = |plane: &[u64], g: usize| (plane[g / 32] >> (g % 32)) & 1;
+        let given: Vec<u64> = (0..hidden)
+            .map(|k| {
+                let g = token * hidden + k;
+                let weight: i128 = match (bit(&nonzeros, g), bit(&signs, g)) {
+                    (0, _) => 0,
+                    (_, 1) => 1,
+                    _ => -1,
+                };
+                let scale = Dyadic::from_binary32(scales[g / 128] as u32).expect("a finite scale");
+                u64::from(round_exact(weight * scale.mantissa, scale.exponent))
+            })
+            .collect();
+        if given != expected {
+            wrong.push(format!("{name}: round_exact gives {given:?}"));
+        }
+        rows += 1;
+    }
+    assert!(
+        wrong.is_empty(),
+        "crates/exact disagrees with the ternary embedding:\n{}",
+        wrong.join("\n")
+    );
+    assert!(rows >= 3, "three rows are evaluated, found {rows}");
+}
