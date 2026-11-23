@@ -1177,6 +1177,12 @@ suite = "kernel"
 statement = "The q4 group sums kernel is printed once for every shape: decision 48's kind 8 prints q4GroupSumsShaped, kind 1's tree with units and the row's codes read from a fifth buffer rather than written into the text, and Lean checks that the guest prints it exactly as renderKernel does, so the printer is proved for every units and width; the page reads it once and passes each product's shape in that buffer; Lean runs it at the fixture machine with shapes 2 by 64, 0 by 0 and 2 by 0 and gets kind 1's words for each, evaluated at those shapes and not for every input; kind 1's answers are unchanged"
 
 [[id]]
+id = "EN-120"
+level = "build"
+suite = "engine"
+statement = "A history of session requests replays in the guest, as a replay of the session protocol and not of inference: decision 55 reads up to 255 requests (open, admit a page, prompt, generate, close, page chunk), each its kind, four arguments, up to 16 bytes of page data and the BLAKE3 digest it names, and runs them in order through Engine.SessionGuest's model-free step from a closed session: KN-45's counters for every kind, each page chunk folded into KN-60's BLAKE3 stream, and a page admitted only under the digest the stream gives, else the session fails; it answers the phase, pages admitted, pages and position; replaying the first k requests and then the next m is replaying k plus m from the start, for every state and split, and three histories are evaluated and replayed by the claims through the compiled guest; a request whose length is not 2 + 66 per request, or that holds none, answers invalid request"
+
+[[id]]
 id = "KN-102"
 level = "build"
 suite = "kernel"

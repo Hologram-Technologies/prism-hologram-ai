@@ -1,0 +1,102 @@
+\begin{lexlean}{Engine.SessionGuest}
+\useglossary{lexlean.std.bool@1.2.0}
+\useglossary{lexlean.std.nat@1.2.0}
+\useglossary{prism.arch@1.0.0}
+\importmodule{Engine.Blake3}
+\importmodule{Engine.Session}
+\importmodule{Engine.Stream}
+\importmodule{Foundation.Bytes}
+\importmodule{Kernel.Wire}
+\title{Bounded byte buffer}
+\begin{semanticmodule}
+structure{
+  name: SessionRun,
+  type_parameters: [],
+  parameters: [],
+  fields: [
+    {name: phase, type: Nat},
+    {name: admitted, type: Nat},
+    {name: pages, type: Nat},
+    {name: position, type: Nat},
+    {name: capacity, type: Nat},
+    {name: hashing, type: Engine.Stream::HashState}
+  ]
+}
+
+definition{
+  name: sessionGuestFeed,
+  parameters: [state : Engine.Stream::HashState, value : Bytes, at : Nat, remaining : Nat],
+  result: Engine.Stream::HashState,
+  body: (match remaining
+    | Nat.zero => state
+    | Nat.succ rest => (sessionGuestFeed (Engine.Stream::step state (Kernel.Wire::fieldAt value at 1)) value (at + 1) rest)),
+  axioms: [Quot.sound, propext],
+  recursive_argument: remaining
+}
+
+definition{
+  name: sessionGuestSame,
+  parameters: [x : Engine.Blake3::Digest, y : Engine.Blake3::Digest],
+  result: Bool,
+  body: ((((prim equal (project x h0) (project y h0) : Bool) && (prim equal (project x h1) (project y h1) : Bool)) && ((prim equal (project x h2) (project y h2) : Bool) && (prim equal (project x h3) (project y h3) : Bool))) && (((prim equal (project x h4) (project y h4) : Bool) && (prim equal (project x h5) (project y h5) : Bool)) && ((prim equal (project x h6) (project y h6) : Bool) && (prim equal (project x h7) (project y h7) : Bool))))
+}
+
+definition{
+  name: sessionGuestMatch,
+  parameters: [r : SessionRun, named : Engine.Blake3::Digest],
+  result: Nat,
+  body: (if (sessionGuestSame (Engine.Stream::digestOf (project r hashing)) named) then 1 else 0),
+  axioms: [Quot.sound, propext]
+}
+
+definition{
+  name: sessionGuestFailed,
+  parameters: [phase : Nat],
+  result: Nat,
+  body: (if ((phase =? 4) || (phase =? 5)) then phase else 5)
+}
+
+definition{
+  name: sessionGuestBypass,
+  parameters: [r : SessionRun, kind : Nat, named : Engine.Blake3::Digest],
+  result: Nat,
+  body: (if (kind =? 6) then 1 else (if ((kind =? 2) && ((sessionGuestMatch r named) =? 0)) then 1 else 0)),
+  axioms: [Quot.sound, propext]
+}
+
+definition{
+  name: sessionGuestPhase,
+  parameters: [
+    r : SessionRun,
+    kind : Nat,
+    a : Nat,
+    b : Nat,
+    c : Nat,
+    d : Nat,
+    named : Engine.Blake3::Digest
+  ],
+  result: Nat,
+  body: (if (kind =? 6) then (if ((project r phase) =? 1) then 1 else (sessionGuestFailed (project r phase))) else (if ((sessionGuestBypass r kind named) =? 1) then (sessionGuestFailed (project r phase)) else (Engine.Session::sessionPhase (project r phase) (project r admitted) (project r pages) (project r position) (project r capacity) kind a b c d))),
+  axioms: [Quot.sound, propext]
+}
+
+definition{
+  name: sessionGuestStep,
+  parameters: [
+    r : SessionRun,
+    kind : Nat,
+    a : Nat,
+    b : Nat,
+    c : Nat,
+    d : Nat,
+    value : Bytes,
+    at : Nat,
+    length : Nat,
+    named : Engine.Blake3::Digest
+  ],
+  result: SessionRun,
+  body: (record SessionRun {phase := (sessionGuestPhase r kind a b c d named), admitted := (if ((sessionGuestBypass r kind named) =? 1) then (project r admitted) else (Engine.Session::sessionAdmitted (project r phase) (project r admitted) (project r pages) kind a b c d)), pages := (if ((sessionGuestBypass r kind named) =? 1) then (project r pages) else (Engine.Session::sessionPages (project r phase) (project r pages) kind a b)), position := (if ((sessionGuestBypass r kind named) =? 1) then (project r position) else (Engine.Session::sessionPosition (project r phase) (project r position) (project r capacity) kind a b)), capacity := (if ((sessionGuestBypass r kind named) =? 1) then (project r capacity) else (Engine.Session::sessionCapacity (project r phase) (project r capacity) kind a b)), hashing := (if (kind =? 6) then (sessionGuestFeed (project r hashing) value at length) else (if ((kind =? 1) || (kind =? 2)) then (Engine.Stream::initialState) else (project r hashing)))}),
+  axioms: [Quot.sound, propext]
+}
+\end{semanticmodule}
+\end{lexlean}

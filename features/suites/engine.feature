@@ -925,3 +925,10 @@ Feature: engine
     When decode_slices_of is asked for each layer's seven product numbers and for the head's
     Then each answer is decode_slices' records of those numbers, byte for byte
     And with the model opened holding only its first layer, layer 0's range gives its records and layer 1's gives none
+
+  @EN-120 @build
+  Scenario: A history of session requests replays in the guest, as a replay of the session protocol and not of inference: decision 55 reads up to 255 requests (open, admit a page, prompt, generate, close, page chunk), each its kind, four arguments, up to 16 bytes of page data and the BLAKE3 digest it names, and runs them in order through Engine.SessionGuest's model-free step from a closed session: KN-45's counters for every kind, each page chunk folded into KN-60's BLAKE3 stream, and a page admitted only under the digest the stream gives, else the session fails; it answers the phase, pages admitted, pages and position; replaying the first k requests and then the next m is replaying k plus m from the start, for every state and split, and three histories are evaluated and replayed by the claims through the compiled guest; a request whose length is not 2 + 66 per request, or that holds none, answers invalid request
+    Given decision 55 in app/src/Kernel/Replay.lex.tex, routed by app/src/Kernel.lex.tex, its proofs in app/src/Proofs/Replay.lex.tex and its claims in crates/conformance/tests/kernel/claims/055.json
+    When lexlean verify checks Proofs.Replay and the app recipe replays the claims through the compiled guest
+    Then replay_cut holds for every state and split
+    And replay_row_0 to replay_row_2 give the numbers each claim answers, and the last claim, a byte short, answers invalid request

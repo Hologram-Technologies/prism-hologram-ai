@@ -12931,3 +12931,152 @@ fn engine_en_113() {
     assert_eq!(slices(7, 7, layers), second, "layer 1's slices once held");
     assert_eq!(wasm::decode_clear(), 0);
 }
+
+/// `EN-120`: A history of session requests replays in the guest, as a replay of the session protocol and not of inference: decision 55 reads up to 255 requests (open, admit a page, prompt, generate, close, page chunk), each its kind, four arguments, up to 16 bytes of page data and the BLAKE3 digest it names, and runs them in order through Engine.SessionGuest's model-free step from a closed session: KN-45's counters for every kind, each page chunk folded into KN-60's BLAKE3 stream, and a page admitted only under the digest the stream gives, else the session fails; it answers the phase, pages admitted, pages and position; replaying the first k requests and then the next m is replaying k plus m from the start, for every state and split, and three histories are evaluated and replayed by the claims through the compiled guest; a request whose length is not 2 + 66 per request, or that holds none, answers invalid request
+#[test]
+fn engine_en_120() {
+    let read = |path: &str| {
+        std::fs::read_to_string(root().join(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
+    };
+    let kernel = read("app/src/Kernel.lex.tex");
+    assert!(
+        kernel.contains("(if (tag =? 55) then (Kernel.Replay::replayAnswer value) else"),
+        "decision 55 must be routed to the replay"
+    );
+    let replay = read("app/src/Kernel/Replay.lex.tex");
+    assert!(
+        replay.contains("(Foundation.Bytes::byteLength value) =? (2 + (prim multiply 66 (Kernel.Wire::fieldAt value 1 1) : Nat))"),
+        "decision 55 must check its length, 66 bytes a request"
+    );
+    assert!(
+        replay.contains("(Engine.SessionGuest::sessionGuestStep r (kindAt value i)")
+            && !replay.contains("Engine.Stage."),
+        "the replay must run the model-free guest step, with no stage in the guest"
+    );
+    let proofs = read("app/src/Proofs/Replay.lex.tex");
+    let cut = proofs
+        .split(
+            "
+  name: replay_cut,
+",
+        )
+        .nth(1)
+        .and_then(|rest| {
+            rest.split(
+                "
+}
+",
+            )
+            .next()
+        })
+        .expect("replay_cut");
+    assert!(
+        cut.contains("statement: ((Kernel.Replay::replayFrom m (Kernel.Replay::replayFrom k r value count i) value count (indexAfter k i)) = (Kernel.Replay::replayFrom (stepsThen k m) r value count i)),")
+            && cut.contains("proof: induction{"),
+        "replay_cut must hold for every state and split, by induction:
+{cut}"
+    );
+    // Each claim: Lean's evaluated state for that request, printed as the
+    // guest prints it.
+    let claims: serde_json::Value =
+        serde_json::from_str(&read("crates/conformance/tests/kernel/claims/055.json"))
+            .expect("claims");
+    let claims = claims["claims"].as_array().expect("a list");
+    assert_eq!(claims.len(), 4, "three histories and one refused request");
+    for (i, claim) in claims.iter().take(3).enumerate() {
+        let row = proofs
+            .split(&format!(
+                "
+  name: replay_row_{i},
+"
+            ))
+            .nth(1)
+            .and_then(|rest| {
+                rest.split(
+                    "
+}
+",
+                )
+                .next()
+            })
+            .unwrap_or_else(|| panic!("replay_row_{i}"));
+        assert!(
+            row.contains("proof: reflexivity{}"),
+            "replay_row_{i} is evaluated by Lean"
+        );
+        let request = claim["request"].as_str().expect("a request");
+        let (_, state) = row
+            .split_once(&format!(
+                "(numbers (Kernel.Replay::replayState 0x{request})) = "
+            ))
+            .unwrap_or_else(|| panic!("replay_row_{i} must evaluate claim {i}'s request"));
+        let numbers: Vec<&str> = state
+            .split("(cons ")
+            .skip(1)
+            .map(|item| item.split(' ').next().expect("a number"))
+            .collect();
+        assert_eq!(
+            claim["answer"].as_str(),
+            Some(numbers.join(" ").as_str()),
+            "claim {i} must answer what Lean evaluated"
+        );
+    }
+    let short = claims[2]["request"].as_str().expect("a request");
+    assert_eq!(
+        claims[3]["request"].as_str(),
+        Some(&short[..short.len() - 2]),
+        "the refused claim is claim 2 a byte short"
+    );
+    assert_eq!(claims[3]["answer"].as_str(), Some("invalid request"));
+    // Claim 0's history: open one page of capacity 8, stream BLAKE3's 64-byte
+    // official input in four chunks, admit it under its published digest
+    // (KN-60's evaluated vector), prompt two tokens and generate one.
+    let bytes: Vec<u8> = {
+        let hex = claims[0]["request"].as_str().expect("a request");
+        (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).expect("hex"))
+            .collect()
+    };
+    let n = usize::from(bytes[1]);
+    assert_eq!(
+        &bytes[2..2 + n],
+        &[1, 6, 6, 6, 6, 2, 3, 4],
+        "open, four chunks, admit, prompt, generate"
+    );
+    let data = &bytes[2 + 18 * n..2 + 34 * n];
+    let page: Vec<u8> = (1..5)
+        .flat_map(|i| data[16 * i..16 * i + 16].to_vec())
+        .collect();
+    assert_eq!(
+        page,
+        (0..64).collect::<Vec<u8>>(),
+        "the page is BLAKE3's official 64-byte input"
+    );
+    let stream = read("app/src/Proofs/Stream.lex.tex");
+    let hex = stream
+        .split("(Engine.Stream::pattern 0 64)))) = 0x")
+        .nth(1)
+        .and_then(|rest| rest.get(..128))
+        .expect("KN-60 evaluates the 64-byte official vector");
+    let ascii: Vec<u8> = (0..128)
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).expect("hex"))
+        .collect();
+    let digest: Vec<u8> = (0..64)
+        .step_by(2)
+        .map(|i| {
+            u8::from_str_radix(std::str::from_utf8(&ascii[i..i + 2]).expect("ascii"), 16)
+                .expect("hex")
+        })
+        .collect();
+    let named = &bytes[2 + 34 * n + 32 * 5..2 + 34 * n + 32 * 6];
+    let words: Vec<u8> = named
+        .chunks(4)
+        .flat_map(|w| w.iter().rev().copied().collect::<Vec<u8>>())
+        .collect();
+    assert_eq!(
+        words, digest,
+        "the admit names the page by its published digest"
+    );
+}

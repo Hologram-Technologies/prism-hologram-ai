@@ -3332,3 +3332,28 @@ Planted on 2026-11-21:
 | --- | --- |
 | `slices_written` ignoring the range (`if false && !numbers.contains(&number)`) | rejected: `layer 0's slices` |
 | none | passed, with EN-52 and EN-112 |
+
+## EN-120, a history of session requests replays
+
+This is a replay of the session protocol, not of inference. Decision 55 answers where a history of session requests leaves the engine session. The request is decision 55's byte, a count of 1 to 255 requests, then each field in a run of its own: the kinds, the four arguments (32-bit, big-endian), the data lengths, 16 bytes of page data each, and the eight words of the digest each request names. That is 66 bytes per request. `Kernel.Replay::replayFrom` reads each request by its index and runs it through `Engine.SessionGuest::sessionGuestStep` from a closed session. The answer is the phase, pages admitted, pages and position, in decimal.
+
+The step is model-free. Every kind moves KN-45's counters. A page chunk folds its bytes, read from the request where they lie, into KN-60's BLAKE3 stream. An admit names a digest, and a page whose streamed digest is not that one fails the session. It is KN-99's guest step without the decode step's model and caches.
+
+Why model-free: the guest's code generator, lean4-prod's prod-codegen vendored by PrismPM, writes every list-returning definition into its caller's buffer. Such a call may only be its caller's own result, never an argument or a `let` value (`rust/prod-codegen/src/lib.rs:579` and `:2512`). Every stage composes list results, so no stage can enter the guest. Decision 55 therefore reads every field by index and builds no list. Inference in the guest (row 13) waits on that codegen change in PrismPM, beside its #799 (names that drop the Lean namespace), as well as on core-wasm@2.
+
+| Claim | Evidence | Level |
+| --- | --- | --- |
+| Replaying the first k requests and then the next m is replaying k + m from the start, for every state and split | `replay_cut`, with `index_after_is_sum` and `steps_then_is_sum`, in `app/src/Proofs/Replay.lex.tex` | proved |
+| Open one page of capacity 8, stream BLAKE3's 64-byte official input in four chunks, admit it under its published digest, prompt two tokens, generate one: `3 1 1 3` | `replay_row_0` | evaluated in Lean |
+| The same with one bit of the digest changed: the session fails, `5 0 1 0` | `replay_row_1` | evaluated in Lean |
+| The history up to the admit: ready, `2 1 1 0` | `replay_row_2` | evaluated in Lean |
+| Each claim in `claims/055.json` answers what Lean evaluated, and a request a byte short answers invalid request | `engine_en_120`, and the app recipe's replay through the compiled guest | tested |
+
+Lean evaluates each history's four numbers, not its bytes. Lean's kernel does not reduce the byte-string printer, so `engine_en_120` requires each claim's answer to be those numbers joined by spaces.
+
+### The gate: `cargo test -p repo-conformance --test engine engine_en_120`
+
+| Planted | Result |
+| --- | --- |
+| claim 0 answering `3 1 1 4` | rejected: `claim 0 must answer what Lean evaluated` |
+| none | passed |

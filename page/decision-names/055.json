@@ -1,0 +1,92 @@
+{
+  "decision": 55,
+  "name": "Session replay",
+  "asks": "Where does this history of session requests leave the engine session?",
+  "fields": {
+    "1": {
+      "name": "Requests in the history",
+      "value": 1
+    }
+  },
+  "list": {
+    "kindAt": {
+      "name": "Kind: 1 open, 2 admit a page, 3 prompt, 4 generate, 5 close, 6 page chunk",
+      "value": 1,
+      "values": [
+        1
+      ]
+    },
+    "aAt": {
+      "name": "First argument: pages, address head, products exact",
+      "value": 1,
+      "values": [
+        1
+      ]
+    },
+    "bAt": {
+      "name": "Second argument: capacity, address middle, rest exact",
+      "value": 8,
+      "values": [
+        8
+      ]
+    },
+    "cAt": {
+      "name": "Third argument: address tail",
+      "value": 0,
+      "values": [
+        0
+      ]
+    },
+    "dAt": {
+      "name": "Fourth argument: listed in the manifest",
+      "value": 0,
+      "values": [
+        0
+      ]
+    },
+    "lengthAt": {
+      "name": "Bytes of data used, at most 16",
+      "value": 0,
+      "values": [
+        0
+      ]
+    },
+    "dataAt": {
+      "name": "Data: page bytes or prompt token ids",
+      "value": 0,
+      "values": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "namedAt": {
+      "name": "The page's BLAKE3 digest, eight words",
+      "value": 0,
+      "values": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  "purpose": "where a history of session requests leaves the engine session, so a history replays"
+}
