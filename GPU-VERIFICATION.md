@@ -307,6 +307,12 @@ Planted on 2026-11-20:
 | `onGpu` taking a matrix with binary32 scales | rejected: `site/app/engine/integer-gpu.mjs no longer has` the rule |
 | none | passed |
 
+
+### The head in row chunks (2026-11-23)
+
+Llama 3.2 1B's head is 128256 rows of 2048 halves, and one dispatch of it ran long enough that Windows reset the GPU (TDR) on a Z13 (RDNA 3). The page then logged `Device was lost before MapAsync completed`, and the step failed as `Decode(Elsewhere)` in the fifth 128-token turn. The head is now placed as parts of at most `HEAD_ROWS` (16384) rows. Each part has its own weights, registers and rows, its own dispatch and its own submission, and copies into one read buffer at its first row, so no single command runs for the whole head. Each row's words are unchanged, because the dense kernel's invocation reads only its own row. A q4 product is one part, as before. A lost device is recorded: every later product is refused as `GPU device lost: <reason>, <message>`, not as whichever call was waiting.
+
+Not yet shown on hardware: the five-turn Llama repro on the Z13 is to be re-run. The fallback to the CPU after a loss is not here; it needs `Asked` to answer on the CPU when a helper refuses, a change to engine.wasm and its seal.
 ## GP-51 and GP-52 after EN-110
 
 EN-110 routes the module's step, advance and prefill through one `products_for(helpers, ...)`, which hands every product to the helpers whenever there are any and computes it on the model otherwise. GP-51 and GP-52 read the module's source for that route, so their pins now name `decode::step_with(model, &mut session, token, p)`, `decode::advance_with(model, &mut session, token, p)` and `products_for`'s `if helpers > 0 { run(&mut decode::Asked(helped))`. They no longer name the two `if`/`else` branches each call had before.
