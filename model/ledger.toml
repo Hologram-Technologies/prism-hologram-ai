@@ -81,3 +81,76 @@ level = "open"
 statement = "Row 9's encoders on hologram-ai-cpu-encode (EN-62, EN-63) against the float reference in crates/conformance/tests/gpu/encoder-reference.mjs (double precision, epsilon 1e-12, the same weights decoded exactly and the same ids), on the real exports Xenova/all-MiniLM-L6-v2@751bff3 and Xenova/distilbert-base-uncased-finetuned-sst-2-english@0b6928e, onnx/model_q4f16.onnx, each file checked against the BLAKE3 its hub record names, the weights placed by the page's encoderRoles (GP-17), five English sentences of 8 to 33 tokens tokenised by hologram-ai-tokenizer's WordPiece, 2026-11-19, WSL, release build, one thread. all-MiniLM-L6-v2 embedding: largest component gap 3.1e-5 to 5.4e-5, cosine to the float embedding 0.999999949 to 0.999999978. DistilBERT SST-2: the label equal to the float reference's on all five (POSITIVE, POSITIVE, NEGATIVE, POSITIVE, NEGATIVE), largest score gap 2.2e-5 to 5.8e-4. Every second run the same bits. 0.3 to 1.3 s per sentence for all-MiniLM-L6-v2 and 0.9 to 3.5 s for DistilBERT. The float reference is this repository's, not transformers.js or ONNX Runtime; the integer epsilon is 0, as 1e-12 is below one unit of 2^-32."
 sample_size = 10
 
+
+[[claim]]
+id = "OPEN-ROW9-MINILM-PAGE"
+level = "open"
+statement = "Row 9 of milestone 2 on the real export Xenova/all-MiniLM-L6-v2 (onnx/model_q4f16.onnx), feature-extraction, 2026-11-21: five English sentences (crates/conformance/bench/encoders.mjs). The published page in Chrome (https://hologram-technologies.github.io/prism-hologram-ai/app/, device cpu) answered every id and binary32 bit equal to the deployed page's pipeline run in Node, and the weights that pipeline placed, run through the native build of the module, which is hologram-ai-cpu-encode (engine_row9_real_exports, cargo test --ignored), answered the same bits word for word: equal on all five (equal to Node and native: true). Against the double-precision float reference crates/conformance/tests/gpu/encoder-reference.mjs on the same weights decoded exactly: 8 ids: largest component gap 4.1e-5, cosine 0.99999997; 24 ids: largest component gap 5.6e-5, cosine 0.99999994; 21 ids: largest component gap 3.2e-5, cosine 0.99999998; 20 ids: largest component gap 6.3e-5, cosine 0.99999995; 29 ids: largest component gap 3.7e-5, cosine 0.99999997."
+sample_size = 5
+
+[[claim]]
+id = "OPEN-ROW9-SST2-PAGE"
+level = "open"
+statement = "Row 9 of milestone 2 on the real export Xenova/distilbert-base-uncased-finetuned-sst-2-english (onnx/model_q4f16.onnx), text-classification, 2026-11-21: five English sentences (crates/conformance/bench/encoders.mjs). The published page in Chrome (https://hologram-technologies.github.io/prism-hologram-ai/app/, device cpu) answered every id and binary32 bit equal to the deployed page's pipeline run in Node, and the weights that pipeline placed, run through the native build of the module, which is hologram-ai-cpu-encode (engine_row9_real_exports, cargo test --ignored), answered the same bits word for word: equal on all five (equal to Node and native: true). Against the double-precision float reference crates/conformance/tests/gpu/encoder-reference.mjs on the same weights decoded exactly: 8 ids: label POSITIVE, the float reference's the same, largest score gap 2.2e-5; 24 ids: label NEGATIVE, the float reference's the same, largest score gap 2.3e-4; 21 ids: label NEGATIVE, the float reference's the same, largest score gap 8.5e-5; 20 ids: label POSITIVE, the float reference's the same, largest score gap 1.3e-5; 29 ids: label NEGATIVE, the float reference's the same, largest score gap 1.9e-4."
+sample_size = 5
+
+[[claim]]
+id = "OPEN-ROW15-QWEN3-0.6B-Z13"
+level = "open"
+statement = "Row 15 of milestone 2 on onnx-community/Qwen3-0.6B-ONNX q4f16, Z13, 2026-11-20, on the published page https://hologram-technologies.github.io/prism-hologram-ai/app/ (main a1d4660 as deployed) on a cross-origin-isolated return visit (isolated: WebGPU true, CPU true), protocol m2-row15/1 (crates/conformance/bench/row15.mjs): rows 2 and 3's three prompts, 256 tokens each, on the integer engine on WebGPU and on the CPU, each device in a page of its own, receipt class everywhere / everywhere; adapter amd rdna-3. WebGPU: law 256 tokens in 620 s, lighthouse 256 tokens in 527 s, planets 256 tokens in 509 s. CPU: law 256 tokens in 291 s, lighthouse 256 tokens in 287 s, planets 256 tokens in 294 s. Model label equal on both devices: true; every input label equal: true; every output label equal: true; the CPU's generate.check of WebGPU's three receipts: confirmed, confirmed, confirmed; WebGPU's of the CPU's three: confirmed, confirmed, confirmed. Model label 9648e943...."
+sample_size = 6
+[[claim]]
+id = "OPEN-ROW15-LLAMA-3.2-1B-Z13"
+level = "open"
+statement = "Row 15 of milestone 2 on onnx-community/Llama-3.2-1B-Instruct-ONNX q4f16, Z13, 2026-11-22, on the published page https://hologram-technologies.github.io/prism-hologram-ai/app/ (main 4beae84 as deployed; second run, 2026-11-22, both directions) on a cross-origin-isolated return visit (isolated: WebGPU true, CPU true), protocol m2-row15/1 (crates/conformance/bench/row15.mjs): rows 2 and 3's three prompts, 256 tokens each, on the integer engine on WebGPU and on the CPU, each device in a page of its own, receipt class everywhere / everywhere; adapter amd rdna-3. WebGPU: law 256 tokens in 633 s, lighthouse 256 tokens in 642 s, planets 256 tokens in 603 s. CPU: law 256 tokens in 377 s, lighthouse 256 tokens in 306 s, planets 256 tokens in 345 s. Model label equal on both devices: true; every input label equal: true; every output label equal: true; the CPU's generate.check of WebGPU's three receipts: confirmed, confirmed, confirmed; WebGPU's of the CPU's three: confirmed, confirmed, confirmed. Model label 488cae4e...."
+sample_size = 6
+[[claim]]
+id = "OPEN-ROW15-QWEN2.5-1.5B-Z13"
+level = "open"
+statement = "Row 15 of milestone 2 on onnx-community/Qwen2.5-1.5B-Instruct q4f16, Z13, 2026-11-21, on the published page https://hologram-technologies.github.io/prism-hologram-ai/app/ (main 4beae84 as deployed; the run completed and its record was lost to a full C: drive, so the summary and pass times are from its log and the model label was not kept) on a cross-origin-isolated return visit (isolated: WebGPU true, CPU true), protocol m2-row15/1 (crates/conformance/bench/row15.mjs): rows 2 and 3's three prompts, 256 tokens each, on the integer engine on WebGPU and on the CPU, each device in a page of its own, receipt class everywhere / everywhere; adapter amd rdna-3. WebGPU: law 256 tokens in 567 s, lighthouse 256 tokens in 453 s, planets 256 tokens in 451 s. CPU: law 256 tokens in 438 s, lighthouse 256 tokens in 408 s, planets 256 tokens in 418 s. Model label equal on both devices: true; every input label equal: true; every output label equal: true; the CPU's generate.check of WebGPU's three receipts: confirmed, confirmed, confirmed; WebGPU's of the CPU's three: confirmed, confirmed, confirmed. Model label n/a."
+sample_size = 6
+[[claim]]
+id = "OPEN-ROW8-PHONE"
+level = "open"
+statement = "Row 8 of milestone 2, its phone half: not measured. Ilya dropped the phone part from this milestone on 2026-11-20 (\"Drop the phone part\"), so rows 8, 11 and 16 are reported on this machine (Z13) only; the harnesses take a phone's Chrome over CDP (speed.mjs --cdp), and nothing here says what a phone would measure."
+sample_size = 0
+
+[[claim]]
+id = "OPEN-ROW11-PHONE"
+level = "open"
+statement = "Row 11 of milestone 2, its phone half: not measured. Ilya dropped the phone part from this milestone on 2026-11-20 (\"Drop the phone part\"), so rows 8, 11 and 16 are reported on this machine (Z13) only; the harnesses take a phone's Chrome over CDP (speed.mjs --cdp), and nothing here says what a phone would measure."
+sample_size = 0
+
+[[claim]]
+id = "OPEN-ROW16-PHONE"
+level = "open"
+statement = "Row 16 of milestone 2, its phone half: not measured. Ilya dropped the phone part from this milestone on 2026-11-20 (\"Drop the phone part\"), so rows 8, 11 and 16 are reported on this machine (Z13) only; the harnesses take a phone's Chrome over CDP (speed.mjs --cdp), and nothing here says what a phone would measure."
+sample_size = 0
+
+[[claim]]
+id = "OPEN-GREEDY-256-QWEN3-0.6B-INTEGER"
+level = "open"
+statement = "Rows 2 and 3 of milestone 2, the CPU half: the page's integer CPU engine on onnx-community/Qwen3-0.6B-ONNX@79346d3 (onnx-community\\Qwen3-0.6B-ONNX\\resolve\\79346d370dfae34801d26993fda9ae2372900fd0\\onnx\\model_q4f16.onnx), loaded through pipeline() with device cpu from the deployed page's own files (engine.wasm sha256 9a38d3b3..., holo 73baa6ca..., pipeline.mjs 96619020..., loader.mjs 65d5d906...), node v22.21.0, win32, one thread: 256 greedy tokens of each of three fixed prompts (crates/conformance/bench/equality-run.mjs), run past the end of turn, every id recorded in crates/conformance/bench/references/qwen3-0.6b.json as the reference the WebGPU integer engine is held to. Against the float model, the same file in onnxruntime 1.26.0, CPUExecutionProvider, graph optimisation off: \"law\" (33 prompt ids, no end of turn in 256, ids sha256 0562d3bd...): teacher-forced 256 of 256 equal (256 up to the end of turn), free runs part at token 81; \"lighthouse\" (29 prompt ids, no end of turn in 256, ids sha256 31069275...): teacher-forced 256 of 256 equal (256 up to the end of turn), free runs equal throughout; \"planets\" (30 prompt ids, no end of turn in 256, ids sha256 ceb2518e...): teacher-forced 256 of 256 equal (256 up to the end of turn), free runs equal throughout. 1.23, 1.21, 1.30 s per token. The WebGPU half is row 15 (OPEN-ROW15-*), held to the same prompts by receipts. Measured 2026-11-21."
+sample_size = 768
+
+[[claim]]
+id = "OPEN-GREEDY-256-QWEN2.5-1.5B-INTEGER"
+level = "open"
+statement = "Rows 2 and 3 of milestone 2, the CPU half: the page's integer CPU engine on onnx-community/Qwen2.5-1.5B-Instruct@d54957e (onnx-community\\Qwen2.5-1.5B-Instruct\\resolve\\d54957e3af1be04546436e874a60fe386041b244\\onnx\\model_q4f16.onnx), loaded through pipeline() with device cpu from the deployed page's own files (engine.wasm sha256 9a38d3b3..., holo 73baa6ca..., pipeline.mjs 96619020..., loader.mjs 0679c37f...), node v22.21.0, win32, one thread: 256 greedy tokens of each of three fixed prompts (crates/conformance/bench/equality-run.mjs), run past the end of turn, every id recorded in crates/conformance/bench/references/qwen2.5-1.5b.json as the reference the WebGPU integer engine is held to. Against the float model, the same file in onnxruntime 1.26.0, CPUExecutionProvider, graph optimisation off: \"law\" (50 prompt ids, no end of turn in 256, ids sha256 376ec61c...): teacher-forced 256 of 256 equal (256 up to the end of turn), free runs equal throughout; \"lighthouse\" (46 prompt ids, no end of turn in 256, ids sha256 49fba3cb...): teacher-forced 256 of 256 equal (256 up to the end of turn), free runs equal throughout; \"planets\" (47 prompt ids, no end of turn in 256, ids sha256 36e69ad0...): teacher-forced 256 of 256 equal (256 up to the end of turn), free runs equal throughout. 3.05, 3.00, 3.21 s per token. The WebGPU half is row 15 (OPEN-ROW15-*), held to the same prompts by receipts. Measured 2026-11-21."
+sample_size = 768
+
+
+
+
+[[claim]]
+id = "OPEN-GREEDY-256-LLAMA-3.2-1B-INTEGER"
+level = "open"
+statement = "Rows 2 and 3 of milestone 2, the CPU half: the page's integer CPU engine on onnx-community/Llama-3.2-1B-Instruct-ONNX@82ac693 (onnx-community\\Llama-3.2-1B-Instruct-ONNX\\resolve\\82ac69368916173bad498ad390290faab92d4fb0\\onnx\\model_q4f16.onnx), loaded through pipeline() with device cpu from the deployed page's own files (engine.wasm sha256 9a38d3b3..., holo 73baa6ca..., pipeline.mjs 96619020..., loader.mjs 0679c37f...; main 4beae84 as deployed, Windows Node; run 2026-11-22 with other sessions' builds running, free RAM as low as 0.21 GB, no trap), node v22.21.0, win32, one thread: 256 greedy tokens of each of three fixed prompts (crates/conformance/bench/equality-run.mjs), run past the end of turn, every id recorded in crates/conformance/bench/references/llama-3.2-1b.json as the reference the WebGPU integer engine is held to. Against the float model, the same file in onnxruntime 1.26.0, CPUExecutionProvider, graph optimisation off: \"law\" (56 prompt ids, no end of turn in 256, ids sha256 e2320848...): teacher-forced 256 of 256 equal (256 up to the end of turn), free runs equal throughout; \"lighthouse\" (52 prompt ids, no end of turn in 256, ids sha256 57eccf5e...): teacher-forced 253 of 256 equal (253 up to the end of turn), free runs part at token 22; where they differ, the float model's best two logits are 0.113, 0.010, 0.002 apart; \"planets\" (53 prompt ids, no end of turn in 256, ids sha256 e0165819...): teacher-forced 253 of 256 equal (253 up to the end of turn), free runs part at token 30; where they differ, the float model's best two logits are 0.035, 0.104, 0.032 apart. 1.65, 1.70, 1.65 s per token. The WebGPU half is row 15 (OPEN-ROW15-*), held to the same prompts by receipts. Measured 2026-11-22."
+sample_size = 768
+
+
+[[claim]]
+id = "OPEN-ROW8-Z13"
+level = "open"
+statement = "Row 8 of milestone 2, the Z13 half: the page's integer CPU engine (device cpu, WebGPU not used) on onnx-community/Qwen3-0.6B-ONNX, the published page (https://hologram-technologies.github.io/prism-hologram-ai/app/), 2026-11-22, headless Chrome on this machine, model label 9648e9433223f05219ff2c83908c6cca954c75f9f3ba94a8156abeef4fa106dc: \"law\" 32 tokens, 32 of 32 steps choose the largest logit, logits BLAKE3 b1a4de1c719129c49c7463bfa675db705103d9b1fce7cf3811f96f919164e947; \"lighthouse\" 32 tokens, 32 of 32 steps choose the largest logit, logits BLAKE3 b85507ef3e07e587f32731137aee4a1415614747aa374f3e526becdd2a688929; \"planets\" 32 tokens, 32 of 32 steps choose the largest logit, logits BLAKE3 fed4c0e3d4168355340c6985f0fa55ffbcc686c15dec87644b260ee549561293. These digests of every logit's binary32 bits are what the phone must reproduce (crates/conformance/bench/row8.mjs --compare); the phone half is OPEN-ROW8-PHONE."
+sample_size = 0

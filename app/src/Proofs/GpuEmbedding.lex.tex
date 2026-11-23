@@ -1,0 +1,26 @@
+\begin{lexlean}{Proofs.GpuEmbedding}
+\useglossary{lexlean.std.bool@1.2.0}
+\useglossary{lexlean.std.nat@1.2.0}
+\useglossary{prism.arch@1.0.0}
+\importmodule{Engine.Gpu}
+\importmodule{Engine.GpuRun}
+\importmodule{Engine.Stage.Embedding}
+\title{Bounded byte buffer}
+\begin{semanticmodule}
+theorem{
+  name: embedding_gather_matches_stage_0,
+  parameters: [],
+  statement: ((Engine.Gpu::nthBuffer (project (Engine.GpuRun::runAll 60 (fun (m : Engine.Gpu::Machine) (e : Engine.Gpu::Expr) => (Engine.Gpu::eval m e)) 8 (Engine.Gpu::embeddingMachine (cons 2147483648 (cons 67043329 (cons 67141633 (cons 3154131968 (cons 2080406527 (cons 4227890688 (cons 33568085 (cons 305447496 (nil Nat))))))))) 0 8) (Engine.Gpu::embeddingGather)) buffers) 2) = (Engine.Stage.Embedding::halfRow (cons 2147483648 (cons 67043329 (cons 67141633 (cons 3154131968 (cons 2080406527 (cons 4227890688 (cons 33568085 (cons 305447496 (nil Nat))))))))) 0 8)),
+  proof: reflexivity{},
+  axioms: []
+}
+
+theorem{
+  name: embedding_gather_matches_stage_1,
+  parameters: [],
+  statement: ((Engine.Gpu::nthBuffer (project (Engine.GpuRun::runAll 60 (fun (m : Engine.Gpu::Machine) (e : Engine.Gpu::Expr) => (Engine.Gpu::eval m e)) 8 (Engine.Gpu::embeddingMachine (cons 2147483648 (cons 67043329 (cons 67141633 (cons 3154131968 (cons 2080406527 (cons 4227890688 (cons 33568085 (cons 305447496 (nil Nat))))))))) 1 8) (Engine.Gpu::embeddingGather)) buffers) 2) = (Engine.Stage.Embedding::halfRow (cons 2147483648 (cons 67043329 (cons 67141633 (cons 3154131968 (cons 2080406527 (cons 4227890688 (cons 33568085 (cons 305447496 (nil Nat))))))))) 1 8)),
+  proof: reflexivity{},
+  axioms: []
+}
+\end{semanticmodule}
+\end{lexlean}

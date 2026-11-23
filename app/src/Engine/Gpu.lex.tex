@@ -530,5 +530,39 @@ definition{
   result: Machine,
   body: (record Machine {buffers := (cons (nthBuffer (project machine buffers) 0) (cons (nthBuffer (project machine buffers) 1) (cons (nthBuffer (project machine buffers) 2) (cons (nthBuffer (project machine buffers) 3) (cons (cons units (cons width (nil Nat))) (nil (List Nat))))))), locals := (project machine locals), invocation := (project machine invocation), group := (project machine group)})
 }
+
+definition{
+  name: embeddingGather,
+  parameters: [],
+  result: Stmt,
+  body: (ctor Stmt.seq (ctor Stmt.assign 0 (ctor Expr.invocation)) (ctor Stmt.seq (ctor Stmt.assign 1 (ctor Expr.add (ctor Expr.mul (ctor Expr.load 1 (ctor Expr.lit 0)) (ctor Expr.load 1 (ctor Expr.lit 1))) (ctor Expr.local 0))) (ctor Stmt.seq (ctor Stmt.assign 2 (ctor Expr.load 0 (ctor Expr.shr (ctor Expr.local 1) (ctor Expr.lit 1)))) (ctor Stmt.seq (ctor Stmt.assign 3 (ctor Expr.rem (ctor Expr.shr (ctor Expr.local 2) (ctor Expr.mul (ctor Expr.lit 16) (ctor Expr.rem (ctor Expr.local 1) (ctor Expr.lit 2)))) (ctor Expr.lit 65536))) (ctor Stmt.seq (ctor Stmt.assign 4 (ctor Expr.shr (ctor Expr.local 3) (ctor Expr.lit 15))) (ctor Stmt.seq (ctor Stmt.assign 5 (ctor Expr.rem (ctor Expr.shr (ctor Expr.local 3) (ctor Expr.lit 10)) (ctor Expr.lit 32))) (ctor Stmt.seq (ctor Stmt.assign 6 (ctor Expr.rem (ctor Expr.local 3) (ctor Expr.lit 1024))) (ctor Stmt.seq (ctor Stmt.assign 7 (ctor Expr.lit 0)) (ctor Stmt.seq (ctor Stmt.repeat 0 10 8 (ctor Stmt.assign 7 (ctor Expr.select (ctor Expr.shr (ctor Expr.local 6) (ctor Expr.local 8)) (ctor Expr.local 8) (ctor Expr.local 7)))) (ctor Stmt.store 2 (ctor Expr.local 0) (ctor Expr.select (ctor Expr.local 5) (ctor Expr.add (ctor Expr.add (ctor Expr.shl (ctor Expr.local 4) (ctor Expr.lit 31)) (ctor Expr.shl (ctor Expr.add (ctor Expr.local 5) (ctor Expr.lit 112)) (ctor Expr.lit 23))) (ctor Expr.shl (ctor Expr.local 6) (ctor Expr.lit 13))) (ctor Expr.select (ctor Expr.local 6) (ctor Expr.add (ctor Expr.add (ctor Expr.shl (ctor Expr.local 4) (ctor Expr.lit 31)) (ctor Expr.shl (ctor Expr.add (ctor Expr.local 7) (ctor Expr.lit 103)) (ctor Expr.lit 23))) (ctor Expr.rem (ctor Expr.shl (ctor Expr.local 6) (ctor Expr.sub (ctor Expr.lit 23) (ctor Expr.local 7))) (ctor Expr.lit 8388608))) (ctor Expr.lit 0)))))))))))))
+}
+
+definition{
+  name: embeddingMachine,
+  parameters: [table : (List Nat), token : Nat, hidden : Nat],
+  result: Machine,
+  body: (record Machine {buffers := (cons table (cons (cons token (cons hidden (nil Nat))) (cons (blank hidden) (nil (List Nat))))), locals := (blank 10), invocation := 0, group := 0})
+}
+
+definition{
+  name: greedyStep,
+  parameters: [],
+  result: Stmt,
+  body: (ctor Stmt.seq (ctor Stmt.assign 0 (ctor Expr.invocation)) (ctor Stmt.seq (ctor Stmt.assign 1 (ctor Expr.lit 0)) (ctor Stmt.seq (ctor Stmt.assign 2 (ctor Expr.lit 0)) (ctor Stmt.seq (ctor Stmt.assign 3 (ctor Expr.lit 0)) (ctor Stmt.seq (ctor Stmt.repeat 0 64 4 (ctor Stmt.seq (ctor Stmt.assign 5 (ctor Expr.add (ctor Expr.mul (ctor Expr.local 0) (ctor Expr.lit 64)) (ctor Expr.local 4))) (ctor Stmt.when (ctor Expr.less (ctor Expr.local 5) (ctor Expr.load 2 (ctor Expr.lit 0))) (ctor Stmt.seq (ctor Stmt.assign 6 (ctor Expr.select (ctor Expr.load 2 (ctor Expr.lit 1)) (ctor Expr.local 5) (ctor Expr.load 1 (ctor Expr.local 5)))) (ctor Stmt.seq (ctor Stmt.assign 7 (ctor Expr.load 0 (ctor Expr.local 6))) (ctor Stmt.seq (ctor Stmt.assign 8 (ctor Expr.select (ctor Expr.less (ctor Expr.local 7) (ctor Expr.lit 2147483648)) (ctor Expr.add (ctor Expr.lit 2147483648) (ctor Expr.local 7)) (ctor Expr.sub (ctor Expr.lit 0) (ctor Expr.local 7)))) (ctor Stmt.when (ctor Expr.select (ctor Expr.local 1) (ctor Expr.less (ctor Expr.local 2) (ctor Expr.local 8)) (ctor Expr.lit 1)) (ctor Stmt.seq (ctor Stmt.assign 1 (ctor Expr.lit 1)) (ctor Stmt.seq (ctor Stmt.assign 2 (ctor Expr.local 8)) (ctor Stmt.assign 3 (ctor Expr.local 6))))))))))) (ctor Stmt.store 3 (ctor Expr.local 0) (ctor Expr.local 3)))))))
+}
+
+definition{
+  name: greedyMachine,
+  parameters: [
+    logits : (List Nat),
+    candidates : (List Nat),
+    count : Nat,
+    direct : Nat,
+    blocks : Nat
+  ],
+  result: Machine,
+  body: (record Machine {buffers := (cons logits (cons candidates (cons (cons count (cons direct (nil Nat))) (cons (blank blocks) (nil (List Nat)))))), locals := (blank 9), invocation := 0, group := 0})
+}
 \end{semanticmodule}
 \end{lexlean}

@@ -1181,3 +1181,15 @@ id = "EN-120"
 level = "build"
 suite = "engine"
 statement = "A history of session requests replays in the guest, as a replay of the session protocol and not of inference: decision 55 reads up to 255 requests (open, admit a page, prompt, generate, close, page chunk), each its kind, four arguments, up to 16 bytes of page data and the BLAKE3 digest it names, and runs them in order through Engine.SessionGuest's model-free step from a closed session: KN-45's counters for every kind, each page chunk folded into KN-60's BLAKE3 stream, and a page admitted only under the digest the stream gives, else the session fails; it answers the phase, pages admitted, pages and position; replaying the first k requests and then the next m is replaying k plus m from the start, for every state and split, and three histories are evaluated and replayed by the claims through the compiled guest; a request whose length is not 2 + 66 per request, or that holds none, answers invalid request"
+
+[[id]]
+id = "KN-102"
+level = "build"
+suite = "kernel"
+statement = "An embedding row's gather runs on WebGPU in integers only, as a kernel defined in LexLean: embeddingGather reads half token times hidden plus k of the table, two halves a word, and writes it exactly as binary32, a subnormal half normalised, exponent 31 read as an ordinary exponent and a zero as +0, as Engine.Stage.Embedding's halfRow does; decision 48 prints it as kernel 9, with the token and the row's width read from a shape buffer, Lean checks the guest prints it exactly as renderKernel does, and Lean runs it over two rows of a sixteen-half table (zeros, subnormals, the smallest and largest normals, infinity and a NaN pattern, both signs) and gets Engine.Stage.Embedding's halfRow of each, evaluated at those rows and not for every input"
+
+[[id]]
+id = "KN-103"
+level = "build"
+suite = "kernel"
+statement = "The greedy pick runs on WebGPU in integers only, as a kernel defined in LexLean: one pass of greedyStep gives, for each block of 64 candidates, the candidate whose logit has the largest key, the earliest on a tie, in KN-55's order of binary32 bits, reading the logits' indices directly on the first pass and the previous pass's picks after it; decision 48 prints it as kernel 10, with the count and the pass read from a shape buffer, Lean checks the guest prints it exactly as renderKernel does, and Lean runs two passes over 100 fixture logits (a tie of the largest across two blocks, -0 and +0, a large negative) and gets Engine.Stage.Greedy's greedy token, evaluated at those logits and not for every input"
