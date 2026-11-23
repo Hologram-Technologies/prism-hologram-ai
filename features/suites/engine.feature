@@ -925,3 +925,10 @@ Feature: engine
     When decode_slices_of is asked for each layer's seven product numbers and for the head's
     Then each answer is decode_slices' records of those numbers, byte for byte
     And with the model opened holding only its first layer, layer 0's range gives its records and layer 1's gives none
+
+  @EN-121 @build
+  Scenario: A product the engine's helpers do not answer, a lost GPU device among the causes, is computed by the decoding module from the model it already reads, so the token goes on rather than failing: on GP-19's Qwen3 fixture, steps whose every product the helpers refuse give step's logits for every prompt id, bit for bit, and the helpers were asked
+    Given hologram-ai-cpu-decode's Asked, whose products the page's WebGPU worker answers
+    When a step's helpers refuse every product, as a lost device does
+    Then each refused product is computed from the model the step already reads
+    And the logits are step's, bit for bit

@@ -1069,7 +1069,8 @@ impl Products for Whole {
 /// Products answered elsewhere (GP-52): `ask` is given a product's number,
 /// its input as little-endian bytes and room for its rows, and says whether
 /// they were written. The input's own refusal is given here first, as
-/// [`Whole`] would give it.
+/// [`Whole`] would give it; a product `ask` does not write is computed here,
+/// as [`Whole`] computes it (EN-121).
 pub struct Asked<F>(pub F);
 
 impl<F: FnMut(u32, &[u8], &mut [u8]) -> bool> Products for Asked<F> {
@@ -1085,7 +1086,10 @@ impl<F: FnMut(u32, &[u8], &mut [u8]) -> bool> Products for Asked<F> {
         let number =
             u32::try_from(which.number(model.dims.layers)).map_err(|_| DecodeError::Elsewhere)?;
         if !(self.0)(number, &given, &mut answer) {
-            return Err(DecodeError::Elsewhere);
+            // A refusal (a lost GPU device, a worker that is gone) is answered
+            // here, from the model this step already reads: the same rows
+            // Whole gives, so the token goes on rather than failing midway.
+            return Whole.product(model, which, input);
         }
         Ok(answer
             .chunks_exact(4)

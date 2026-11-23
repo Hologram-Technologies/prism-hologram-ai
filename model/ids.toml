@@ -1187,3 +1187,9 @@ id = "KN-103"
 level = "build"
 suite = "kernel"
 statement = "The greedy pick runs on WebGPU in integers only, as a kernel defined in LexLean: one pass of greedyStep gives, for each block of 64 candidates, the candidate whose logit has the largest key, the earliest on a tie, in KN-55's order of binary32 bits, reading the logits' indices directly on the first pass and the previous pass's picks after it; decision 48 prints it as kernel 10, with the count and the pass read from a shape buffer, Lean checks the guest prints it exactly as renderKernel does, and Lean runs two passes over 100 fixture logits (a tie of the largest across two blocks, -0 and +0, a large negative) and gets Engine.Stage.Greedy's greedy token, evaluated at those logits and not for every input"
+
+[[id]]
+id = "EN-121"
+level = "build"
+suite = "engine"
+statement = "A product the engine's helpers do not answer, a lost GPU device among the causes, is computed by the decoding module from the model it already reads, so the token goes on rather than failing: on GP-19's Qwen3 fixture, steps whose every product the helpers refuse give step's logits for every prompt id, bit for bit, and the helpers were asked"
