@@ -925,3 +925,10 @@ Feature: engine
     When decode_slices_of is asked for each layer's seven product numbers and for the head's
     Then each answer is decode_slices' records of those numbers, byte for byte
     And with the model opened holding only its first layer, layer 0's range gives its records and layer 1's gives none
+
+  @EN-122 @build
+  Scenario: The exact products and the rounding take narrow forms that give the wide register's bits: crates/exact's q4_product_with takes a unit's sum two weights a byte in an i32 and adds a row in one i64 when its powers and carries fit 62 bits, dense_product_with reads a group of output-major halves without a branch and adds a row in one i128 within 126 bits, round_exact rounds its i128 by one count of leading zeros, round_to_binary32 forms the register's magnitude once, and cpu-decode's attention sums in Sum, an i128 that moves to the register at the first term past 125 bits; a row or a sum past its bound takes the wide register as before, and each is checked equal to the product, the rounding and the register as first written, kept in the crate's tests
+    Given crates/exact's q4_product_with, dense_product_with, round_exact, round_to_binary32 and Sum, and the product, the rounding and the register as first written, kept under cfg(test)
+    When cargo test runs the crate's narrow_tests, dense_tests, sum_tests and register_tests, and engine_en_122 evaluates q4 rows from the stage's formula in an i128 with a rounding of its own
+    Then every row, every rounding and every sum of the narrow forms is the one first written gives, on close powers, on powers past each bound and across the binary32 range
+    And engine_en_122's own rows are q4_product_with's, and the bounds it requires are 62 bits for a row in an i64, 126 for one in an i128 and 125 for a sum

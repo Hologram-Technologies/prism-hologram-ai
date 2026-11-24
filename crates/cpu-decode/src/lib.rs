@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 
 use hologram_ai_exact::{
     self as exact, Dense, DenseLayout, Dyadic, ExactError, Grouping, Q4Matrix, Q4Scales, Q4Zeros,
-    RopeScaling, Row, Scheme, Width,
+    RopeScaling, Row, Scheme, Sum, Width,
 };
 use hologram_ai_onnx_preflight::stream::Node;
 
@@ -765,23 +765,23 @@ pub fn attend_head(
     let at = |t: usize| (t * kv_heads + kv) * head_dim;
     let exponents = (0..keys.len() / (kv_heads * head_dim))
         .map(|t| {
-            let mut row = Row::ZERO;
+            let mut row = Sum::new();
             for (&a, &b) in query.iter().zip(&keys[at(t)..at(t) + head_dim]) {
                 let (a, b) = (value(a)?, value(b)?);
-                add_to(&mut row, a.mantissa * b.mantissa, a.exponent + b.exponent);
+                row.add(a.mantissa * b.mantissa, a.exponent + b.exponent);
             }
-            exponent(exact::round_to_binary32(&row), root)
+            exponent(row.round(), root)
         })
         .collect::<Result<Vec<i64>, DecodeError>>()?;
     let weights = exact::softmax_exp2(&exponents);
     (0..head_dim)
         .map(|j| {
-            let mut row = Row::ZERO;
+            let mut row = Sum::new();
             for (t, &p) in weights.iter().enumerate() {
                 let v = value(values[at(t) + j])?;
-                add_to(&mut row, i128::from(p) * v.mantissa, v.exponent - 30);
+                row.add(i128::from(p) * v.mantissa, v.exponent - 30);
             }
-            Ok(exact::round_to_binary32(&row))
+            Ok(row.round())
         })
         .collect()
 }

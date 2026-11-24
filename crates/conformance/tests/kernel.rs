@@ -7934,3 +7934,91 @@ fn yarn_attention_reference(factor: u32) -> u64 {
     let rounded = q + u128::from(2 * r > d || (2 * r == d && q % 2 == 1));
     u64::try_from((1 << 30) + rounded).expect("a scale below 2^64")
 }
+
+/// `KN-113`: A q4 row's exact sum is the same however its range is cut: Lean proves, for every matrix, input, row, start and pair of lengths, that Engine.Stage.Q4Product::q4ProductSumPos and q4ProductSumNeg over early + later terms from k are the sum over the first early plus the sum over later terms from k + early (q4_sum_pos_cut, q4_sum_neg_cut), by induction and never at a fixture, so the sum taken by units, by tiles or by row slices is the row's sum; and that a total below 2^63 is unchanged in a 64-bit word and one below 2^127 in a 128-bit word (narrow_word_holds, whole_word_holds). Taking a unit's scale out of its sum and a common power of two out before the rounding are not proved: this LexLean proves nothing about a product of two variables
+#[test]
+fn kernel_kn_113() {
+    assert_proofs_are_gated();
+    let proofs = model("app/src/Proofs/StageQ4Cut.lex.tex");
+    let stage = model("app/src/Engine/Stage/Q4Product.lex.tex");
+    const ROW: &str = "codes powers weights zeros packed format scales blocks block row";
+    for (sign, total) in [("pos", "q4ProductSumPos"), ("neg", "q4ProductSumNeg")] {
+        let cut = format!("q4_sum_{sign}_cut");
+        let found = declaration(&proofs, &cut);
+        let sum = format!("Engine.Stage.Q4Product::{total} {ROW}");
+        for part in [
+            // Everything the sum reads is free, the start and both lengths
+            // among them: the theorem is about every row of every matrix.
+            "parameters: [
+    codes : (List Nat),
+    powers : (List Nat),
+    weights : (List Nat),
+    zeros : (List Nat),
+    packed : Nat,
+    format : Nat,
+    scales : (List Nat),
+    blocks : Nat,
+    block : Nat,
+    row : Nat,
+    k : Nat,
+    early : Nat,
+    later : Nat
+  ],"
+            .to_string(),
+            format!(
+                "statement: (({sum} k (early + later)) = (({sum} k early) + ({sum} (k + early) later))),"
+            ),
+            format!(
+                "proof: simplify{{definitions: [{sign}_cut_is_two, {sign}_is_cut, {sign}_skip_is_start]}},"
+            ),
+        ] {
+            assert!(
+                found.contains(&part),
+                "{cut} must hold for every row and every cut: {part}\n{found}"
+            );
+        }
+        // The three steps it rests on are inductions on the early length with
+        // the start free, never an evaluation.
+        for step in ["is_cut", "cut_is_two", "skip_is_start"] {
+            let lemma = declaration(&proofs, &format!("{sign}_{step}"));
+            for part in [
+                "proof: induction{",
+                "generalizing: [k],",
+                "scrutinee: early",
+            ] {
+                assert!(
+                    lemma.contains(part),
+                    "{sign}_{step} is an induction on early for every start: {part}\n{lemma}"
+                );
+            }
+            assert!(
+                !lemma.contains("reflexivity"),
+                "{sign}_{step} is proved, not evaluated:\n{lemma}"
+            );
+        }
+        // What the theorem is about: the stage's sum, one term then the rest
+        // from the next start.
+        assert!(
+            declaration(&stage, total).contains(&format!(
+                "+ ({total} codes powers weights zeros packed format scales blocks block row (k + 1) rest))),"
+            )),
+            "{total} adds a term and steps to the next"
+        );
+    }
+    assert!(
+        !proofs.contains("reflexivity"),
+        "Proofs.StageQ4Cut evaluates nothing: every theorem is for every input"
+    );
+    assert_pinned(
+        &proofs,
+        "narrow_word_holds",
+        "((total < 9223372036854775808) -> ((prim remainder total 18446744073709551616 0 : Nat) = total))",
+        "Quot.sound, propext",
+    );
+    assert_pinned(
+        &proofs,
+        "whole_word_holds",
+        "((total < 170141183460469231731687303715884105728) -> ((prim remainder total 340282366920938463463374607431768211456 0 : Nat) = total))",
+        "Quot.sound, propext",
+    );
+}

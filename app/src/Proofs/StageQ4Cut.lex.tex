@@ -1,0 +1,434 @@
+\begin{lexlean}{Proofs.StageQ4Cut}
+\useglossary{lexlean.std.bool@1.2.0}
+\useglossary{lexlean.std.nat@1.2.0}
+\importmodule{Engine.Stage.Greedy}
+\importmodule{Engine.Stage.Q4Product}
+\title{Natural numbers}
+\begin{semanticmodule}
+theorem{
+  name: zero_plus,
+  parameters: [a : Nat],
+  statement: ((0 + a) = a),
+  proof: linear_arithmetic{},
+  axioms: [Quot.sound, propext]
+}
+
+theorem{
+  name: plus_zero,
+  parameters: [a : Nat],
+  statement: ((a + 0) = a),
+  proof: linear_arithmetic{},
+  axioms: [Quot.sound, propext]
+}
+
+theorem{
+  name: succ_plus,
+  parameters: [a : Nat, b : Nat],
+  statement: (((a + 1) + b) = ((a + b) + 1)),
+  proof: linear_arithmetic{},
+  axioms: [Quot.sound, propext]
+}
+
+theorem{
+  name: start_after,
+  parameters: [k : Nat, a : Nat],
+  statement: (((k + 1) + a) = (k + (a + 1))),
+  proof: linear_arithmetic{},
+  axioms: [Quot.sound, propext]
+}
+
+theorem{
+  name: regroup,
+  parameters: [a : Nat, b : Nat, c : Nat],
+  statement: (((a + b) + c) = (a + (b + c))),
+  proof: linear_arithmetic{},
+  axioms: [propext]
+}
+
+definition{
+  name: skipPos,
+  parameters: [
+    codes : (List Nat),
+    powers : (List Nat),
+    weights : (List Nat),
+    zeros : (List Nat),
+    packed : Nat,
+    format : Nat,
+    scales : (List Nat),
+    blocks : Nat,
+    block : Nat,
+    row : Nat,
+    k : Nat,
+    early : Nat,
+    later : Nat
+  ],
+  result: Nat,
+  body: (match early
+    | Nat.zero => (Engine.Stage.Q4Product::q4ProductSumPos codes powers weights zeros packed format scales blocks block row k later)
+    | Nat.succ rest => (skipPos codes powers weights zeros packed format scales blocks block row (k + 1) rest later)),
+  recursive_argument: early
+}
+
+definition{
+  name: cutPos,
+  parameters: [
+    codes : (List Nat),
+    powers : (List Nat),
+    weights : (List Nat),
+    zeros : (List Nat),
+    packed : Nat,
+    format : Nat,
+    scales : (List Nat),
+    blocks : Nat,
+    block : Nat,
+    row : Nat,
+    k : Nat,
+    early : Nat,
+    later : Nat
+  ],
+  result: Nat,
+  body: (match early
+    | Nat.zero => (Engine.Stage.Q4Product::q4ProductSumPos codes powers weights zeros packed format scales blocks block row k later)
+    | Nat.succ rest => ((Engine.Stage.Greedy::pick (Engine.Stage.Q4Product::q4ProductTermNeg codes weights zeros packed format scales blocks block row k) 0 (Engine.Stage.Q4Product::q4ProductTermSize codes powers weights zeros packed format scales blocks block row k)) + (cutPos codes powers weights zeros packed format scales blocks block row (k + 1) rest later))),
+  recursive_argument: early
+}
+
+theorem{
+  name: pos_is_cut,
+  parameters: [
+    codes : (List Nat),
+    powers : (List Nat),
+    weights : (List Nat),
+    zeros : (List Nat),
+    packed : Nat,
+    format : Nat,
+    scales : (List Nat),
+    blocks : Nat,
+    block : Nat,
+    row : Nat,
+    k : Nat,
+    early : Nat,
+    later : Nat
+  ],
+  statement: ((Engine.Stage.Q4Product::q4ProductSumPos codes powers weights zeros packed format scales blocks block row k (early + later)) = (cutPos codes powers weights zeros packed format scales blocks block row k early later)),
+  proof: induction{
+    branches: [
+      {proof: simplify{definitions: [cutPos, zero_plus]}, binders: [], constructor: zero},
+      {
+        proof: simplify{
+          definitions: [cutPos, hypothesis, succ_plus, Engine.Stage.Q4Product::q4ProductSumPos]
+        },
+        binders: [rest, hypothesis],
+        constructor: succ
+      }
+    ],
+    generalizing: [k],
+    scrutinee: early
+  },
+  axioms: [Quot.sound, propext]
+}
+
+theorem{
+  name: pos_cut_is_two,
+  parameters: [
+    codes : (List Nat),
+    powers : (List Nat),
+    weights : (List Nat),
+    zeros : (List Nat),
+    packed : Nat,
+    format : Nat,
+    scales : (List Nat),
+    blocks : Nat,
+    block : Nat,
+    row : Nat,
+    k : Nat,
+    early : Nat,
+    later : Nat
+  ],
+  statement: ((cutPos codes powers weights zeros packed format scales blocks block row k early later) = ((Engine.Stage.Q4Product::q4ProductSumPos codes powers weights zeros packed format scales blocks block row k early) + (skipPos codes powers weights zeros packed format scales blocks block row k early later))),
+  proof: induction{
+    branches: [
+      {
+        proof: simplify{
+          definitions: [cutPos, skipPos, zero_plus, Engine.Stage.Q4Product::q4ProductSumPos]
+        },
+        binders: [],
+        constructor: zero
+      },
+      {
+        proof: simplify{
+          definitions: [
+            cutPos,
+            hypothesis,
+            regroup,
+            skipPos,
+            Engine.Stage.Q4Product::q4ProductSumPos
+          ]
+        },
+        binders: [rest, hypothesis],
+        constructor: succ
+      }
+    ],
+    generalizing: [k],
+    scrutinee: early
+  },
+  axioms: [Quot.sound, propext]
+}
+
+theorem{
+  name: pos_skip_is_start,
+  parameters: [
+    codes : (List Nat),
+    powers : (List Nat),
+    weights : (List Nat),
+    zeros : (List Nat),
+    packed : Nat,
+    format : Nat,
+    scales : (List Nat),
+    blocks : Nat,
+    block : Nat,
+    row : Nat,
+    k : Nat,
+    early : Nat,
+    later : Nat
+  ],
+  statement: ((skipPos codes powers weights zeros packed format scales blocks block row k early later) = (Engine.Stage.Q4Product::q4ProductSumPos codes powers weights zeros packed format scales blocks block row (k + early) later)),
+  proof: induction{
+    branches: [
+      {proof: simplify{definitions: [plus_zero, skipPos]}, binders: [], constructor: zero},
+      {
+        proof: simplify{definitions: [hypothesis, skipPos, start_after]},
+        binders: [rest, hypothesis],
+        constructor: succ
+      }
+    ],
+    generalizing: [k],
+    scrutinee: early
+  },
+  axioms: [Quot.sound, propext]
+}
+
+theorem{
+  name: q4_sum_pos_cut,
+  parameters: [
+    codes : (List Nat),
+    powers : (List Nat),
+    weights : (List Nat),
+    zeros : (List Nat),
+    packed : Nat,
+    format : Nat,
+    scales : (List Nat),
+    blocks : Nat,
+    block : Nat,
+    row : Nat,
+    k : Nat,
+    early : Nat,
+    later : Nat
+  ],
+  statement: ((Engine.Stage.Q4Product::q4ProductSumPos codes powers weights zeros packed format scales blocks block row k (early + later)) = ((Engine.Stage.Q4Product::q4ProductSumPos codes powers weights zeros packed format scales blocks block row k early) + (Engine.Stage.Q4Product::q4ProductSumPos codes powers weights zeros packed format scales blocks block row (k + early) later))),
+  proof: simplify{definitions: [pos_cut_is_two, pos_is_cut, pos_skip_is_start]},
+  axioms: [Quot.sound, propext]
+}
+
+definition{
+  name: skipNeg,
+  parameters: [
+    codes : (List Nat),
+    powers : (List Nat),
+    weights : (List Nat),
+    zeros : (List Nat),
+    packed : Nat,
+    format : Nat,
+    scales : (List Nat),
+    blocks : Nat,
+    block : Nat,
+    row : Nat,
+    k : Nat,
+    early : Nat,
+    later : Nat
+  ],
+  result: Nat,
+  body: (match early
+    | Nat.zero => (Engine.Stage.Q4Product::q4ProductSumNeg codes powers weights zeros packed format scales blocks block row k later)
+    | Nat.succ rest => (skipNeg codes powers weights zeros packed format scales blocks block row (k + 1) rest later)),
+  recursive_argument: early
+}
+
+definition{
+  name: cutNeg,
+  parameters: [
+    codes : (List Nat),
+    powers : (List Nat),
+    weights : (List Nat),
+    zeros : (List Nat),
+    packed : Nat,
+    format : Nat,
+    scales : (List Nat),
+    blocks : Nat,
+    block : Nat,
+    row : Nat,
+    k : Nat,
+    early : Nat,
+    later : Nat
+  ],
+  result: Nat,
+  body: (match early
+    | Nat.zero => (Engine.Stage.Q4Product::q4ProductSumNeg codes powers weights zeros packed format scales blocks block row k later)
+    | Nat.succ rest => ((Engine.Stage.Greedy::pick (Engine.Stage.Q4Product::q4ProductTermNeg codes weights zeros packed format scales blocks block row k) (Engine.Stage.Q4Product::q4ProductTermSize codes powers weights zeros packed format scales blocks block row k) 0) + (cutNeg codes powers weights zeros packed format scales blocks block row (k + 1) rest later))),
+  recursive_argument: early
+}
+
+theorem{
+  name: neg_is_cut,
+  parameters: [
+    codes : (List Nat),
+    powers : (List Nat),
+    weights : (List Nat),
+    zeros : (List Nat),
+    packed : Nat,
+    format : Nat,
+    scales : (List Nat),
+    blocks : Nat,
+    block : Nat,
+    row : Nat,
+    k : Nat,
+    early : Nat,
+    later : Nat
+  ],
+  statement: ((Engine.Stage.Q4Product::q4ProductSumNeg codes powers weights zeros packed format scales blocks block row k (early + later)) = (cutNeg codes powers weights zeros packed format scales blocks block row k early later)),
+  proof: induction{
+    branches: [
+      {proof: simplify{definitions: [cutNeg, zero_plus]}, binders: [], constructor: zero},
+      {
+        proof: simplify{
+          definitions: [cutNeg, hypothesis, succ_plus, Engine.Stage.Q4Product::q4ProductSumNeg]
+        },
+        binders: [rest, hypothesis],
+        constructor: succ
+      }
+    ],
+    generalizing: [k],
+    scrutinee: early
+  },
+  axioms: [Quot.sound, propext]
+}
+
+theorem{
+  name: neg_cut_is_two,
+  parameters: [
+    codes : (List Nat),
+    powers : (List Nat),
+    weights : (List Nat),
+    zeros : (List Nat),
+    packed : Nat,
+    format : Nat,
+    scales : (List Nat),
+    blocks : Nat,
+    block : Nat,
+    row : Nat,
+    k : Nat,
+    early : Nat,
+    later : Nat
+  ],
+  statement: ((cutNeg codes powers weights zeros packed format scales blocks block row k early later) = ((Engine.Stage.Q4Product::q4ProductSumNeg codes powers weights zeros packed format scales blocks block row k early) + (skipNeg codes powers weights zeros packed format scales blocks block row k early later))),
+  proof: induction{
+    branches: [
+      {
+        proof: simplify{
+          definitions: [cutNeg, skipNeg, zero_plus, Engine.Stage.Q4Product::q4ProductSumNeg]
+        },
+        binders: [],
+        constructor: zero
+      },
+      {
+        proof: simplify{
+          definitions: [
+            cutNeg,
+            hypothesis,
+            regroup,
+            skipNeg,
+            Engine.Stage.Q4Product::q4ProductSumNeg
+          ]
+        },
+        binders: [rest, hypothesis],
+        constructor: succ
+      }
+    ],
+    generalizing: [k],
+    scrutinee: early
+  },
+  axioms: [Quot.sound, propext]
+}
+
+theorem{
+  name: neg_skip_is_start,
+  parameters: [
+    codes : (List Nat),
+    powers : (List Nat),
+    weights : (List Nat),
+    zeros : (List Nat),
+    packed : Nat,
+    format : Nat,
+    scales : (List Nat),
+    blocks : Nat,
+    block : Nat,
+    row : Nat,
+    k : Nat,
+    early : Nat,
+    later : Nat
+  ],
+  statement: ((skipNeg codes powers weights zeros packed format scales blocks block row k early later) = (Engine.Stage.Q4Product::q4ProductSumNeg codes powers weights zeros packed format scales blocks block row (k + early) later)),
+  proof: induction{
+    branches: [
+      {proof: simplify{definitions: [plus_zero, skipNeg]}, binders: [], constructor: zero},
+      {
+        proof: simplify{definitions: [hypothesis, skipNeg, start_after]},
+        binders: [rest, hypothesis],
+        constructor: succ
+      }
+    ],
+    generalizing: [k],
+    scrutinee: early
+  },
+  axioms: [Quot.sound, propext]
+}
+
+theorem{
+  name: q4_sum_neg_cut,
+  parameters: [
+    codes : (List Nat),
+    powers : (List Nat),
+    weights : (List Nat),
+    zeros : (List Nat),
+    packed : Nat,
+    format : Nat,
+    scales : (List Nat),
+    blocks : Nat,
+    block : Nat,
+    row : Nat,
+    k : Nat,
+    early : Nat,
+    later : Nat
+  ],
+  statement: ((Engine.Stage.Q4Product::q4ProductSumNeg codes powers weights zeros packed format scales blocks block row k (early + later)) = ((Engine.Stage.Q4Product::q4ProductSumNeg codes powers weights zeros packed format scales blocks block row k early) + (Engine.Stage.Q4Product::q4ProductSumNeg codes powers weights zeros packed format scales blocks block row (k + early) later))),
+  proof: simplify{definitions: [neg_cut_is_two, neg_is_cut, neg_skip_is_start]},
+  axioms: [Quot.sound, propext]
+}
+
+theorem{
+  name: narrow_word_holds,
+  parameters: [total : Nat],
+  statement: ((total < 9223372036854775808) -> ((prim remainder total 18446744073709551616 0 : Nat) = total)),
+  proof: linear_arithmetic{},
+  axioms: [Quot.sound, propext]
+}
+
+theorem{
+  name: whole_word_holds,
+  parameters: [total : Nat],
+  statement: ((total < 170141183460469231731687303715884105728) -> ((prim remainder total 340282366920938463463374607431768211456 0 : Nat) = total)),
+  proof: linear_arithmetic{},
+  axioms: [Quot.sound, propext]
+}
+\end{semanticmodule}
+\end{lexlean}

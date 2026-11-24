@@ -1199,3 +1199,15 @@ id = "KN-111"
 level = "build"
 suite = "kernel"
 statement = "YaRN's rotary scaling is defined in LexLean, not Rust: Engine.Stage.Yarn::yarn takes KN-87's plain frequency of pair i, keeps it for i up to low, divides it by factor from high, and between blends it as f (factor (high - i) + (i - low)) / (factor (high - low)), rounded half to even; yarnAttention gives 1 + 0.1 ln factor in units of 2^-30, ln 2 by its series over 2^70 times KN-87's log2, rounded half to even; Lean proves a pair up to low keeps its frequency and a pair from high is divided by factor, and evaluates Bonsai's frequencies (theta 1,000,000, head 128, factor 4, pairs 17 and 34) and scales that the kernel test replays through an independent integer reference over crates/exact's plain rope_frequencies"
+
+[[id]]
+id = "KN-113"
+level = "build"
+suite = "kernel"
+statement = "A q4 row's exact sum is the same however its range is cut: Lean proves, for every matrix, input, row, start and pair of lengths, that Engine.Stage.Q4Product::q4ProductSumPos and q4ProductSumNeg over early + later terms from k are the sum over the first early plus the sum over later terms from k + early (q4_sum_pos_cut, q4_sum_neg_cut), by induction and never at a fixture, so the sum taken by units, by tiles or by row slices is the row's sum; and that a total below 2^63 is unchanged in a 64-bit word and one below 2^127 in a 128-bit word (narrow_word_holds, whole_word_holds). Taking a unit's scale out of its sum and a common power of two out before the rounding are not proved: this LexLean proves nothing about a product of two variables"
+
+[[id]]
+id = "EN-122"
+level = "build"
+suite = "engine"
+statement = "The exact products and the rounding take narrow forms that give the wide register's bits: crates/exact's q4_product_with takes a unit's sum two weights a byte in an i32 and adds a row in one i64 when its powers and carries fit 62 bits, dense_product_with reads a group of output-major halves without a branch and adds a row in one i128 within 126 bits, round_exact rounds its i128 by one count of leading zeros, round_to_binary32 forms the register's magnitude once, and cpu-decode's attention sums in Sum, an i128 that moves to the register at the first term past 125 bits; a row or a sum past its bound takes the wide register as before, and each is checked equal to the product, the rounding and the register as first written, kept in the crate's tests"
