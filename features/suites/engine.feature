@@ -932,3 +932,10 @@ Feature: engine
     When cargo test runs the crate's narrow_tests, dense_tests, sum_tests and register_tests, and engine_en_122 evaluates q4 rows from the stage's formula in an i128 with a rounding of its own
     Then every row, every rounding and every sum of the narrow forms is the one first written gives, on close powers, on powers past each bound and across the binary32 range
     And engine_en_122's own rows are q4_product_with's, and the bounds it requires are 62 bits for a row in an i64, 126 for one in an i128 and 125 for a sum
+
+  @EN-123 @build
+  Scenario: The greedy token is found without every logit: crates/exact's HeadScreen holds a head of halves on 8-bit codes, each half within half a step of its code, and gives from the input's sixteen-bit codes a lower and an upper whole number for every row; cpu-decode's pick_with multiplies exactly only the rows whose upper bound is not below the best lower bound by more than one part in 2^22, and picks among them as greedy does, so its token is greedy's of the step's logits and the session is the step's. A head the screen does not read, or an input it cannot bound within its words, takes every row as before. Checked on every fixture family against step and greedy, and in the crate against the exact product on rows that differ, nearly tie and tie; not proved in Lean
+    Given forward-fixture.mjs's qwen3, qwen2, llama and qwen3-q4 models as cpu-decode reads them, and crates/exact's HeadScreen
+    When engine_en_123 runs each prompt and sixteen tokens twice, once by step and greedy and once by pick_with over the model's head_screen
+    Then every token pick_with gives is greedy's of the step's logits, and the two sessions are the same after every token
+    And the three families whose head is halves are screened, the binary32 head of qwen3-q4 has no screen and takes every row, and the crate's screen_tests hold the first largest row among the candidates on rows that differ, nearly tie and tie

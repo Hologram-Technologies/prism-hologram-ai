@@ -1211,3 +1211,9 @@ id = "EN-122"
 level = "build"
 suite = "engine"
 statement = "The exact products and the rounding take narrow forms that give the wide register's bits: crates/exact's q4_product_with takes a unit's sum two weights a byte in an i32 and adds a row in one i64 when its powers and carries fit 62 bits, dense_product_with reads a group of output-major halves without a branch and adds a row in one i128 within 126 bits, round_exact rounds its i128 by one count of leading zeros, round_to_binary32 forms the register's magnitude once, and cpu-decode's attention sums in Sum, an i128 that moves to the register at the first term past 125 bits; a row or a sum past its bound takes the wide register as before, and each is checked equal to the product, the rounding and the register as first written, kept in the crate's tests"
+
+[[id]]
+id = "EN-123"
+level = "build"
+suite = "engine"
+statement = "The greedy token is found without every logit: crates/exact's HeadScreen holds a head of halves on 8-bit codes, each half within half a step of its code, and gives from the input's sixteen-bit codes a lower and an upper whole number for every row; cpu-decode's pick_with multiplies exactly only the rows whose upper bound is not below the best lower bound by more than one part in 2^22, and picks among them as greedy does, so its token is greedy's of the step's logits and the session is the step's. A head the screen does not read, or an input it cannot bound within its words, takes every row as before. Checked on every fixture family against step and greedy, and in the crate against the exact product on rows that differ, nearly tie and tie; not proved in Lean"

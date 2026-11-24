@@ -2825,6 +2825,182 @@ pub fn gelu(x: i64) -> i64 {
     }
 }
 
+/// The codes a head's screen holds per group, and the inputs that share a
+/// power: the screen reads the input a group at a time.
+const SCREEN_GROUP: usize = ACTIVATION_GROUP;
+
+/// The bits a screened row's bounds may take in an `i128`, its sign aside,
+/// with one to spare: a row whose powers lie further apart is not screened.
+const SCREEN_BITS: i64 = 126;
+
+/// A head of halves on 8-bit codes, for finding the largest logit without
+/// every row's exact product: per row and group of 32, a shift `t` and codes
+/// `q` with each half `h`, in units of `2^-24`, within half a step of its
+/// code, `|h - q * 2^t| <= 2^(t - 1)`, and exactly its code when `t` is 0.
+///
+/// A row's exact value then lies between two whole numbers the screen gives
+/// ([`HeadScreen::candidates`]), so a row whose upper bound is below another
+/// row's lower bound cannot hold the largest logit, and only the rows left
+/// need their exact product. Which row is largest is decided by those exact
+/// products, never by the screen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeadScreen {
+    codes: Vec<i8>,
+    shifts: Vec<u8>,
+    columns: usize,
+}
+
+impl HeadScreen {
+    /// The screen of `weights`, rows of `columns` halves; `None` for weights
+    /// that are not halves, a width that is not whole groups of 32, or a half
+    /// that is not finite, each of which the exact product reads as before.
+    #[must_use]
+    pub fn of(weights: Dense<'_>, columns: usize) -> Option<Self> {
+        let Dense::F16(bytes) = weights else {
+            return None;
+        };
+        if columns == 0
+            || !columns.is_multiple_of(SCREEN_GROUP)
+            || !bytes.len().is_multiple_of(2 * columns)
+        {
+            return None;
+        }
+        let mut codes = vec![0i8; bytes.len() / 2];
+        let mut shifts = vec![0u8; bytes.len() / (2 * SCREEN_GROUP)];
+        let mut units = [0i64; SCREEN_GROUP];
+        for (g, group) in bytes.chunks_exact(2 * SCREEN_GROUP).enumerate() {
+            let mut most = 0i64;
+            for (unit, pair) in units.iter_mut().zip(group.chunks_exact(2)) {
+                *unit = half_fixed(u16::from_le_bytes([pair[0], pair[1]]))?;
+                most = most.max(unit.abs());
+            }
+            // Seven bits hold the largest size shifted down by `t`; rounding
+            // to the nearest may carry it to 128, and then one shift more.
+            let mut t = (i64::from(bits_of(most.unsigned_abs().into())) - 7).max(0);
+            if t > 0 && (most + (1 << (t - 1))) >> t > 127 {
+                t += 1;
+            }
+            shifts[g] = t as u8;
+            for (code, &unit) in codes[g * SCREEN_GROUP..(g + 1) * SCREEN_GROUP]
+                .iter_mut()
+                .zip(&units)
+            {
+                *code = if t == 0 {
+                    unit as i8
+                } else {
+                    ((unit + (1 << (t - 1))) >> t) as i8
+                };
+            }
+        }
+        Some(Self {
+            codes,
+            shifts,
+            columns,
+        })
+    }
+
+    /// How many rows the screen holds.
+    #[must_use]
+    pub fn rows(&self) -> usize {
+        self.codes.len() / self.columns
+    }
+
+    /// The rows that may hold the largest logit of the head times `input`
+    /// under `scheme`, in order, the row that does among them; `None` when
+    /// the screen cannot say within its words, and every row's exact product
+    /// decides as before.
+    ///
+    /// A row's exact value is the sum over its groups of the group's exact
+    /// sum times `2^(-24 - power)`. The screen's sum for a group, times
+    /// `2^t`, is within `2^(t - 1)` times the sum of the codes' sizes of the
+    /// exact one, so the row lies between a lower and an upper whole number
+    /// of the lowest power's units. A row is left out only when its upper
+    /// bound is below the best lower bound by more than one part in `2^22` of
+    /// it: its exact value is then smaller by more than the rounding can
+    /// close, so its logit is strictly smaller and it is not the first
+    /// largest.
+    ///
+    /// # Errors
+    ///
+    /// [`ExactError::InputNotFinite`], as the exact product gives it.
+    pub fn candidates(
+        &self,
+        input: &[u32],
+        scheme: Scheme,
+    ) -> Result<Option<Vec<usize>>, ExactError> {
+        let activations = quantise_with(input, scheme)?;
+        if activations.group != SCREEN_GROUP || activations.codes.len() != self.columns {
+            return Ok(None);
+        }
+        let groups = self.columns / SCREEN_GROUP;
+        // The sum of each group's code sizes; a group of zeros adds nothing
+        // and its power, which is no input's, is left out.
+        let sizes: Vec<i64> = activations
+            .codes
+            .chunks_exact(SCREEN_GROUP)
+            .map(|codes| codes.iter().map(|&code| i64::from(code).abs()).sum())
+            .collect();
+        let Some(lowest) = (0..groups)
+            .filter(|&g| sizes[g] != 0)
+            .map(|g| activations.exponents[g])
+            .max()
+        else {
+            return Ok(None);
+        };
+        // Each group's worth in units of the lowest power, as a shift. A
+        // screen sum is below 2^27, a shift `t` at most 34 and a size below
+        // 2^20, so 60 more bits and the carries of the groups stay inside.
+        let lifts: Vec<i64> = (0..groups)
+            .map(|g| i64::from(lowest) - i64::from(activations.exponents[g]))
+            .collect();
+        let carry = i64::from(bits_of(groups as u128));
+        if (0..groups).any(|g| sizes[g] != 0 && 27 + 34 + lifts[g] + carry > SCREEN_BITS) {
+            return Ok(None);
+        }
+        let rows = self.rows();
+        let mut lower = Vec::with_capacity(rows);
+        let mut upper = Vec::with_capacity(rows);
+        for row in 0..rows {
+            let codes = &self.codes[row * self.columns..(row + 1) * self.columns];
+            let shifts = &self.shifts[row * groups..(row + 1) * groups];
+            let (mut low, mut high) = (0i128, 0i128);
+            for g in 0..groups {
+                if sizes[g] == 0 {
+                    continue;
+                }
+                let sum: i32 = codes[g * SCREEN_GROUP..(g + 1) * SCREEN_GROUP]
+                    .iter()
+                    .zip(&activations.codes[g * SCREEN_GROUP..(g + 1) * SCREEN_GROUP])
+                    .map(|(&weight, &code)| i32::from(weight) * i32::from(code))
+                    .sum();
+                let t = u32::from(shifts[g]);
+                let value = (i128::from(sum) << t) << lifts[g] as u32;
+                let slack = if t == 0 {
+                    0
+                } else {
+                    (i128::from(sizes[g]) << (t - 1)) << lifts[g] as u32
+                };
+                low += value - slack;
+                high += value + slack;
+            }
+            lower.push(low);
+            upper.push(high);
+        }
+        let Some(&best) = lower.iter().max() else {
+            return Ok(None);
+        };
+        // Below binary32's normal range a step is not a part of the value;
+        // such a head is not screened. Bit `b` of the bound is worth
+        // 2^(b - 24 - lowest).
+        let top = i64::from(bits_of(best.unsigned_abs())) - 1 - 24 - i64::from(lowest);
+        if best == 0 || top < -100 {
+            return Ok(None);
+        }
+        let floor = best - ((best.unsigned_abs() >> 22) as i128) - 1;
+        Ok(Some((0..rows).filter(|&row| upper[row] >= floor).collect()))
+    }
+}
+
 #[cfg(test)]
 mod narrow_tests {
     //! The narrow q4 product against the product as it was first written: the
@@ -3399,5 +3575,206 @@ mod register_tests {
             round_to_binary32(&Row::ZERO),
             round_to_binary32_reference(&Row::ZERO)
         );
+    }
+}
+
+#[cfg(test)]
+mod screen_tests {
+    //! The head's screen against the head's exact product: every code within
+    //! half a step of its half, and the row that holds the first largest
+    //! logit always among the rows the screen leaves, on rows that differ
+    //! widely, rows that nearly tie, rows that tie exactly, and inputs whose
+    //! powers lie far apart.
+    use super::*;
+
+    struct Words(u64);
+
+    impl Words {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn below(&mut self, bound: u64) -> u64 {
+            self.next() % bound
+        }
+    }
+
+    const SCHEME: Scheme = Scheme {
+        width: Width::Sixteen,
+        grouping: Grouping::Groups,
+    };
+
+    fn half(words: &mut Words, spread: u32) -> u16 {
+        if words.below(29) == 0 {
+            return (words.below(2) as u16) << 15;
+        }
+        let exponent = 12 - spread.min(12) + words.below(2 * u64::from(spread.min(12)) + 1) as u32;
+        ((words.below(2) as u16) << 15) | ((exponent as u16) << 10) | (words.next() as u16 & 0x3ff)
+    }
+
+    fn binary32(words: &mut Words, spread: u32) -> u32 {
+        let exponent = 127 - spread + words.below(2 * u64::from(spread) + 1) as u32;
+        ((words.below(2) as u32) << 31) | (exponent << 23) | (words.next() as u32 & 0x7f_ffff)
+    }
+
+    /// The first largest logit's row, as `cpu-decode` picks it.
+    fn first_largest(logits: &[u32]) -> usize {
+        let key = |bits: u32| {
+            if bits >> 31 == 1 {
+                -i64::from(bits & 0x7fff_ffff)
+            } else {
+                i64::from(bits)
+            }
+        };
+        let mut best = 0;
+        for (i, &bits) in logits.iter().enumerate() {
+            if key(bits) > key(logits[best]) {
+                best = i;
+            }
+        }
+        best
+    }
+
+    #[test]
+    fn every_code_is_within_half_a_step_of_its_half() {
+        let mut words = Words(0x1f83_d9ab_fb41_bd6b);
+        for spread in [0, 2, 6, 12] {
+            let bytes: Vec<u8> = (0..64 * SCREEN_GROUP)
+                .flat_map(|_| half(&mut words, spread).to_le_bytes())
+                .collect();
+            let screen =
+                HeadScreen::of(Dense::F16(&bytes), SCREEN_GROUP).expect("halves in whole groups");
+            for (i, pair) in bytes.chunks_exact(2).enumerate() {
+                let unit = half_fixed(u16::from_le_bytes([pair[0], pair[1]])).expect("finite");
+                let t = u32::from(screen.shifts[i / SCREEN_GROUP]);
+                let off = (unit - (i64::from(screen.codes[i]) << t)).abs();
+                let most = if t == 0 { 0 } else { 1i64 << (t - 1) };
+                assert!(off <= most, "half {i}: {off} past {most} at shift {t}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_first_largest_row_is_always_a_candidate() -> Result<(), ExactError> {
+        let mut words = Words(0x5be0_cd19_137e_2179);
+        let (mut screened, mut kept, mut seen) = (0u64, 0u64, 0u64);
+        // Rows that differ widely; rows drawn close together; inputs whose
+        // groups lie far apart in power; and halves so small the screen
+        // holds them exactly (a spread of 99 here), where rows one unit apart
+        // have no slack between them and round to the same logit.
+        for (weight_spread, input_spread, near, cases) in [
+            (4, 3, false, 300),
+            (1, 2, true, 300),
+            (6, 30, false, 300),
+            (99, 12, true, 4000),
+        ] {
+            for _ in 0..cases {
+                let columns = SCREEN_GROUP * (1 + words.below(4) as usize);
+                let rows = 2 + words.below(40) as usize;
+                let mut bytes: Vec<u8> = (0..rows * columns)
+                    .flat_map(|_| {
+                        if weight_spread == 99 {
+                            // A subnormal below 128 units, either sign.
+                            (((words.below(2) as u16) << 15) | (words.below(128) as u16))
+                                .to_le_bytes()
+                        } else {
+                            half(&mut words, weight_spread).to_le_bytes()
+                        }
+                    })
+                    .collect();
+                if near {
+                    // Later rows are an earlier row with one half moved by
+                    // its last bit, or left as it is: near ties and ties.
+                    for row in 1..rows {
+                        if words.below(3) != 0 {
+                            let from = words.below(row as u64) as usize;
+                            let copy = bytes[2 * from * columns..2 * (from + 1) * columns].to_vec();
+                            bytes[2 * row * columns..2 * (row + 1) * columns]
+                                .copy_from_slice(&copy);
+                            if words.below(2) == 0 {
+                                bytes
+                                    [2 * (row * columns + words.below(columns as u64) as usize)] ^=
+                                    1;
+                            }
+                        }
+                    }
+                }
+                let input: Vec<u32> = (0..columns)
+                    .map(|_| {
+                        if words.below(13) == 0 {
+                            0
+                        } else {
+                            binary32(&mut words, input_spread)
+                        }
+                    })
+                    .collect();
+                let weights = Dense::F16(&bytes);
+                let logits = dense_product_with(
+                    &input,
+                    weights,
+                    DenseLayout::OutputMajor,
+                    columns,
+                    rows,
+                    SCHEME,
+                )?;
+                let screen = HeadScreen::of(weights, columns).expect("halves in whole groups");
+                assert_eq!(screen.rows(), rows);
+                seen += 1;
+                if let Some(candidates) = screen.candidates(&input, SCHEME)? {
+                    screened += 1;
+                    kept += candidates.len() as u64;
+                    let best = first_largest(&logits);
+                    assert!(
+                        candidates.contains(&best),
+                        "row {best} holds the first largest logit and was left out: {candidates:?}"
+                    );
+                    assert!(
+                        candidates.windows(2).all(|pair| pair[0] < pair[1]),
+                        "in order"
+                    );
+                    // The pick among the candidates' exact logits is the pick.
+                    let among: Vec<u32> = candidates.iter().map(|&row| logits[row]).collect();
+                    assert_eq!(candidates[first_largest(&among)], best);
+                }
+            }
+        }
+        assert!(
+            screened * 2 > seen,
+            "{screened} of {seen} heads were screened"
+        );
+        assert!(kept > screened, "some screens kept more than one row");
+        Ok(())
+    }
+
+    #[test]
+    fn what_cannot_be_screened_is_left_to_the_exact_product() -> Result<(), ExactError> {
+        let halves = vec![0u8; 2 * 2 * SCREEN_GROUP];
+        // Not halves, a ragged width, and a half that is not finite.
+        assert_eq!(HeadScreen::of(Dense::F32(&halves), SCREEN_GROUP), None);
+        assert_eq!(HeadScreen::of(Dense::F16(&halves), SCREEN_GROUP - 1), None);
+        let mut bad = halves.clone();
+        bad[1] = 0x7c;
+        assert_eq!(HeadScreen::of(Dense::F16(&bad), SCREEN_GROUP), None);
+        // Every input zero, and a grouping the screen does not read.
+        let screen =
+            HeadScreen::of(Dense::F16(&halves), SCREEN_GROUP).expect("halves in whole groups");
+        assert_eq!(screen.candidates(&[0; SCREEN_GROUP], SCHEME)?, None);
+        let by_vector = Scheme {
+            width: Width::Sixteen,
+            grouping: Grouping::Vector,
+        };
+        assert_eq!(
+            screen.candidates(&[0x3f80_0000; SCREEN_GROUP], by_vector)?,
+            None
+        );
+        // An input that is not finite is refused as the exact product refuses it.
+        assert_eq!(
+            screen.candidates(&[0x7f80_0000; SCREEN_GROUP], SCHEME),
+            Err(ExactError::InputNotFinite)
+        );
+        Ok(())
     }
 }
