@@ -203,6 +203,51 @@ The whole token again, measured as above, two runs of each build alternating:
 
 A token is now about 0.75 s of layers and 0.3 s of head, where main spends about 1.5 s and 0.7 s. What is left in the layers is no longer only products: attention, the norms, rotary positions and the quantiser run on the wide register per element and were not touched.
 
+### What was left, profiled, and the rounding
+
+The prototype's forward pass sampled every 250 µs by Node's CPU profiler on the same model and prompt (33 prompt ids and 8 tokens, so the layers weigh more than the head), built with function names:
+
+| Where the time was | After products and head | After the rounding and the attention sum |
+| --- | ---: | ---: |
+| q4 products | 55.8 % | 72.6 % |
+| The wide register's rounding (`round_to_binary32`, `full_magnitude`), reached per element from the norms, bias and residual adds, rotation and gating | 18.1 % | under 1 % |
+| Attention (`attend_head`) | 11.6 % | 7.5 % |
+| The head (`dense_product_with`) | 9.6 % | 12.1 % |
+| The quantiser | 3.0 % | 3.5 % |
+| Allocation | 3.6 % | 3.8 % |
+| All sampled time, the same work | 60.4 s | 30.2 s |
+
+The two runs were not on an equally loaded machine, so the shares are the finding and the totals are indicative.
+
+The first column says the per-element stages had become the second cost: each rounds one value through the register, and the register's rounding formed the magnitude again for every bit it read, about 27 times a value. `uor-matmul`'s own documentation names the remedy, forming the magnitude once. Three changes, none to a stage's definition:
+
+- `round_to_binary32` forms the magnitude once and takes the significand as one window of it. A finite result's leading one is at most bit 447, inside the twelve limbs, so the magnitude read once is the whole magnitude.
+- `round_exact` rounds its `i128` directly (`round_whole`) with no register at all.
+- Attention's two sums use `Sum`, an exact sum held in one `i128` at the lowest power seen, which moves to the register at the first term that does not fit.
+
+Rotation and the residual add were left exactly as they are: `kernel_kn_88` and `kernel_kn_89` pin their source lines so that a change to them fails before any row is compared, and they gain from the faster rounding without being touched.
+
+| Check | Result |
+| --- | --- |
+| The register's rounding equals the rounding as first written | 75,600 registers of one to four terms over powers −300 to 329, both signs, ties included. This test caught a defect in the first rewrite: a value below the smallest subnormal has no bit at or above the last significand bit |
+| `Sum` equals the register | 12,000 sums of 1 to 40 terms at three spreads, with terms that cancel and terms that move the sum to the register |
+| `round_exact` equals the rounding as first written | 66,000 values up to 127 bits |
+| Planted defects | the sum's bound loosened, its shifts swapped, the held total dropped on the move to the register, the window one bit short, the sticky bit ignored: each fails the tests. The test references were then pointed at the rounding as first written, so they do not lean on the function under test |
+| The repository's own tests | all 89 of `--test kernel`; `engine_en_31` to `engine_en_49` |
+| `engine.wasm`, local build | 2,073,604 bytes: 5,130 more than main's |
+
+The whole token, as before, two runs of each build alternating:
+
+| | Main | Prototype, all of the above |
+| --- | ---: | ---: |
+| A prompt id (28 layers, no head) | 1.50 and 2.19 s | 0.56 and 0.56 s |
+| A generated token, median | 2.21 and 2.26 s | 1.02 and 1.04 s |
+| The 12 token ids | the reference's | the same |
+
+A prompt id is 2.7 to 3.9 times faster and a token 2.1 to 2.2 times.
+
+What bounds a token now is plain: 85 % of it is the inner loops of the two exact products, running as scalar WebAssembly at about 1.2 billion multiply-adds per second. Nothing wide is left in them. The next multipliers are the ones measured earlier and not yet applied: SIMD in the engine's build (2.0 with the flag alone, 7.4 for a hand-vectorised loop on unpacked weights), the helper threads that already exist, and WebGPU with the same narrow forms.
+
 Not measured: the page itself, since a changed engine is refused by decision 80 until the kernel seals its address, and resealing needs the SDK image; WebGPU; more than one thread; a longer context, where attention grows. The per-stage profile could not be taken: `profile.mjs` against the published page stalled twice in headless Chrome after the model had downloaded.
 
 ### What must be proved, and what is only tested

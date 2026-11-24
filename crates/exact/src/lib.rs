@@ -257,6 +257,52 @@ pub fn round_to_binary32(row: &Row) -> u32 {
     // The power of two the last significand bit stands for, and its bit.
     let unit = (top - 23).max(-149);
     let last = (unit - ROW_MIN_EXP) as u32;
+    // A finite result's leading one is at most bit 447, inside the register's
+    // twelve limbs, so the magnitude read once is the whole magnitude: the
+    // significand is one window of it, where it was read a bit at a time
+    // with the magnitude formed again for each
+    // ([`round_to_binary32_reference`] in the tests).
+    let magnitude = row.magnitude();
+    // A value below the smallest subnormal has no bit at or above `last`.
+    let mut significand = if last > high {
+        0
+    } else {
+        magnitude.window(last, high - last + 1) as u32
+    };
+    // Below the register's floor nothing is set, so `last` is at least 1 here.
+    let guard = last > 0 && magnitude.bit(last - 1);
+    let sticky = last > 1 && magnitude.any_below(last - 1);
+    if guard && (sticky || significand % 2 == 1) {
+        significand += 1;
+    }
+    // A subnormal's bits are its significand (field 0). A normal significand
+    // carries its leading 2^23, which adds one to the field, and one that
+    // rounded up to 2^24 carries once more: both are this addition, and a
+    // carry past the largest field is infinity.
+    let bits = (((unit + 149) as u32) << 23) + significand;
+    if bits >= INFINITY {
+        return sign | INFINITY;
+    }
+    sign | bits
+}
+
+/// The register's rounding as it was first written, its significand read a
+/// bit at a time: what [`round_to_binary32`] is checked equal to.
+#[cfg(test)]
+fn round_to_binary32_reference(row: &Row) -> u32 {
+    const INFINITY: u32 = 0x7f80_0000;
+    let Some(high) = row.magnitude_high_bit() else {
+        return 0;
+    };
+    let sign = if row.is_negative() { 1u32 << 31 } else { 0 };
+    // The value lies in [2^top, 2^(top + 1)).
+    let top = ROW_MIN_EXP + high as i32;
+    if top > 127 {
+        return sign | INFINITY;
+    }
+    // The power of two the last significand bit stands for, and its bit.
+    let unit = (top - 23).max(-149);
+    let last = (unit - ROW_MIN_EXP) as u32;
     let mut significand = 0u32;
     for bit in (last..=high).rev() {
         significand = significand * 2 + u32::from(row.magnitude_bit(bit));
@@ -1576,7 +1622,7 @@ fn q4_product_reference(
                     ))
                 })
                 .collect::<Result<Vec<(i128, i32)>, ExactError>>()?;
-            Ok(round_to_binary32(&place_terms(&terms)))
+            Ok(round_to_binary32_reference(&place_terms(&terms)))
         })
         .collect()
 }
@@ -1762,7 +1808,7 @@ fn dense_product_reference(
                     }
                 }
             }
-            Ok(round_to_binary32(&place_terms(&terms)))
+            Ok(round_to_binary32_reference(&place_terms(&terms)))
         })
         .collect()
 }
@@ -1933,12 +1979,98 @@ pub fn row_links(terms: &[RowTerm]) -> Option<(Vec<[u8; LINK_BYTES]>, i128, i32)
     Some((links, partial, base))
 }
 
-/// The binary32 bit pattern nearest `value * 2^power`, ties to even.
+/// The binary32 bit pattern nearest `value * 2^power`, ties to even: by
+/// [`round_whole`], which gives the bits the register gives for the same
+/// value ([`round_exact_reference`] in the tests).
 #[must_use]
 pub fn round_exact(value: i128, power: i32) -> u32 {
+    round_whole(value, power)
+}
+
+/// The rounding as it was first written, through the wide register: what
+/// [`round_whole`] and [`round_exact`] are checked equal to.
+#[cfg(test)]
+fn round_exact_reference(value: i128, power: i32) -> u32 {
     let mut row = Row::ZERO;
     row.add_scaled(value.unsigned_abs(), power, value < 0);
-    round_to_binary32(&row)
+    round_to_binary32_reference(&row)
+}
+
+/// The bits a [`Sum`]'s total and a term may each take, shifted to their
+/// common power, so that adding the two stays inside an `i128`.
+const SUM_BITS: i64 = 125;
+
+/// An exact sum of whole numbers times powers of two, for a stage that adds
+/// a few such terms and rounds once: a score, a rotation, a residual add.
+///
+/// The terms' sum has one value whatever holds it. It is kept as one `i128`
+/// at the lowest power seen while every term, shifted there, fits; the first
+/// term that does not fit moves the sum to the wide register, where the rest
+/// are added as they always were. [`Sum::round`] is then the register's
+/// rounding of that value either way ([`round_exact_reference`] and the
+/// register in the tests).
+#[derive(Clone, Debug)]
+pub struct Sum {
+    total: i128,
+    power: i32,
+    wide: Option<Row>,
+}
+
+impl Default for Sum {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Sum {
+    /// The empty sum, zero.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            total: 0,
+            power: 0,
+            wide: None,
+        }
+    }
+
+    /// Adds `product * 2^exponent`.
+    pub fn add(&mut self, product: i128, exponent: i32) {
+        if product == 0 {
+            return;
+        }
+        if let Some(row) = self.wide.as_mut() {
+            row.add_scaled(product.unsigned_abs(), exponent, product < 0);
+            return;
+        }
+        if self.total == 0 {
+            self.total = product;
+            self.power = exponent;
+            return;
+        }
+        let lowest = self.power.min(exponent);
+        let held = i64::from(self.power) - i64::from(lowest);
+        let added = i64::from(exponent) - i64::from(lowest);
+        if i64::from(bits_of(self.total.unsigned_abs())) + held <= SUM_BITS
+            && i64::from(bits_of(product.unsigned_abs())) + added <= SUM_BITS
+        {
+            self.total = (self.total << held as u32) + (product << added as u32);
+            self.power = lowest;
+        } else {
+            let mut row = Row::ZERO;
+            row.add_scaled(self.total.unsigned_abs(), self.power, self.total < 0);
+            row.add_scaled(product.unsigned_abs(), exponent, product < 0);
+            self.wide = Some(row);
+        }
+    }
+
+    /// The binary32 bit pattern nearest the sum, ties to even.
+    #[must_use]
+    pub fn round(&self) -> u32 {
+        match &self.wide {
+            Some(row) => round_to_binary32(row),
+            None => round_whole(self.total, self.power),
+        }
+    }
 }
 
 /// Bytes of one decision-41 request.
@@ -2883,15 +3015,15 @@ mod narrow_tests {
                 }
                 assert_eq!(
                     round_whole(i128::from(value), power),
-                    round_exact(i128::from(value), power),
+                    round_exact_reference(i128::from(value), power),
                     "{value} * 2^{power}"
                 );
             }
         }
-        assert_eq!(round_whole(0, 5), round_exact(0, 5));
+        assert_eq!(round_whole(0, 5), round_exact_reference(0, 5));
         assert_eq!(
             round_whole(i128::from(i64::MIN + 1), 0),
-            round_exact(i128::from(i64::MIN + 1), 0)
+            round_exact_reference(i128::from(i64::MIN + 1), 0)
         );
     }
 
@@ -3118,10 +3250,154 @@ mod dense_tests {
                 }
                 assert_eq!(
                     round_whole(value, power),
-                    round_exact(value, power),
+                    round_exact_reference(value, power),
                     "{value} * 2^{power}"
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod sum_tests {
+    //! [`Sum`] against the wide register: the same bits for the same terms,
+    //! whether the sum stays in its `i128` or moves to the register, with
+    //! terms that cancel and terms far apart; and [`round_exact`] against the
+    //! rounding it replaced.
+    use super::*;
+
+    struct Words(u64);
+
+    impl Words {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn below(&mut self, bound: u64) -> u64 {
+            self.next() % bound
+        }
+    }
+
+    fn term(words: &mut Words, most_bits: u64, middle: i32, spread: u64) -> (i128, i32) {
+        let length = 1 + words.below(most_bits) as u32;
+        let wide = (u128::from(words.next()) << 64) | u128::from(words.next());
+        let mut value = (wide >> (128 - length)) as i128;
+        if words.below(2) == 0 {
+            value = -value;
+        }
+        if words.below(17) == 0 {
+            value = 0;
+        }
+        (
+            value,
+            middle - spread as i32 + words.below(2 * spread + 1) as i32,
+        )
+    }
+
+    #[test]
+    fn a_sum_rounds_as_the_register_does() {
+        let mut words = Words(0x3c6e_f372_fe94_f82b);
+        // Short terms close together (never wide), long terms close together,
+        // and terms far enough apart to move to the register.
+        for (most_bits, spread, cases) in [(50, 20, 4000), (120, 6, 4000), (60, 120, 4000)] {
+            for _ in 0..cases {
+                let middle = -180 + words.below(300) as i32;
+                let count = 1 + words.below(40);
+                let mut sum = Sum::new();
+                let mut row = Row::ZERO;
+                let mut last = (0i128, 0i32);
+                for i in 0..count {
+                    let mut t = term(&mut words, most_bits, middle, spread);
+                    if i > 0 && words.below(9) == 0 {
+                        // The term before, taken away again.
+                        t = (-last.0, last.1);
+                    }
+                    sum.add(t.0, t.1);
+                    row.add_scaled(t.0.unsigned_abs(), t.1, t.0 < 0);
+                    last = t;
+                }
+                assert_eq!(
+                    sum.round(),
+                    round_to_binary32_reference(&row),
+                    "bits {most_bits} spread {spread}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn far_terms_move_to_the_register() {
+        let mut sum = Sum::new();
+        sum.add(3, 100);
+        sum.add(5, -200);
+        assert!(sum.wide.is_some(), "300 powers apart cannot share an i128");
+        let mut row = Row::ZERO;
+        row.add_scaled(3, 100, false);
+        row.add_scaled(5, -200, false);
+        assert_eq!(sum.round(), round_to_binary32_reference(&row));
+        assert_eq!(Sum::new().round(), round_to_binary32_reference(&Row::ZERO));
+    }
+
+    #[test]
+    fn round_exact_is_the_register_rounding() {
+        let mut words = Words(0xa54f_f53a_5f1d_36f1);
+        for power in -300..140 {
+            for _ in 0..150 {
+                let (value, _) = term(&mut words, 127, 0, 0);
+                assert_eq!(
+                    round_exact(value, power),
+                    round_exact_reference(value, power),
+                    "{value} * 2^{power}"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod register_tests {
+    //! The register's rounding, its magnitude read once, against the rounding
+    //! as it was first written: every power from below the smallest
+    //! subnormal to past infinity, sums of several terms, both signs.
+    use super::*;
+
+    #[test]
+    fn the_register_rounds_as_it_did() {
+        let mut state = 0x510e_527f_ade6_82d1u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for power in -300..330 {
+            for _ in 0..120 {
+                let mut row = Row::ZERO;
+                for _ in 0..1 + next() % 4 {
+                    let length = 1 + (next() % 120) as u32;
+                    let wide = (u128::from(next()) << 64) | u128::from(next());
+                    let mut magnitude = wide >> (128 - length);
+                    if next() % 4 == 0 {
+                        // A one above a run of low zeros: a tie somewhere.
+                        let zeros = (next() % u64::from(length)) as u32;
+                        magnitude = ((magnitude >> zeros) | 1) << zeros;
+                    }
+                    let lift = (next() % 9) as i32 - 4;
+                    row.add_scaled(magnitude, power + lift, next() % 2 == 0);
+                }
+                assert_eq!(
+                    round_to_binary32(&row),
+                    round_to_binary32_reference(&row),
+                    "near 2^{power}"
+                );
+            }
+        }
+        assert_eq!(
+            round_to_binary32(&Row::ZERO),
+            round_to_binary32_reference(&Row::ZERO)
+        );
     }
 }
