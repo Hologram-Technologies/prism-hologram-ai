@@ -248,6 +248,30 @@ A prompt id is 2.7 to 3.9 times faster and a token 2.1 to 2.2 times.
 
 What bounds a token now is plain: 85 % of it is the inner loops of the two exact products, running as scalar WebAssembly at about 1.2 billion multiply-adds per second. Nothing wide is left in them. The next multipliers are the ones measured earlier and not yet applied: SIMD in the engine's build (2.0 with the flag alone, 7.4 for a hand-vectorised loop on unpacked weights), the helper threads that already exist, and WebGPU with the same narrow forms.
 
+### SIMD, tried
+
+What turning on `+simd128` in the build does to a real token, with no source change: the same harness built both ways from the prototype, two runs each, alternating, on a machine noisier than in the runs above (the no-SIMD build measured 0.80 and 0.94 s a prompt id here, against 0.56 s earlier).
+
+| | Prototype, no SIMD | Prototype, `+simd128` |
+| --- | ---: | ---: |
+| A prompt id (layers only) | 0.80 and 0.94 s | 0.47 and 0.56 s |
+| A generated token, median | 1.45 and 1.63 s | 1.18 and 1.31 s |
+| The 12 token ids | the reference's | the same |
+
+So the flag alone is about 1.7 times on the layers and 1.2 to 1.25 times on a token, the head gaining little: its `i64` products have no SIMD multiply in WebAssembly.
+
+Three reshapings of the q4 inner loop were then tried to give the compiler's vectoriser more to work with, each passing every equality test, and none moved the product's rate past the 2.0 billion multiply-adds per second the flag already gives:
+
+| Tried | Product rate with SIMD | Kept |
+| --- | ---: | --- |
+| The zero point taken out of the loop: Σ(n − z)·c = Σ n·c − z·Σ c, with Σ c found once per unit | 1.8 to 1.9 | no |
+| Each unit's input power and weight block found once per matrix, not by a division per unit per row | 2.0 | no |
+| A row's nibbles unpacked into two planes in one pass, then plain dot products | 2.0, and slower without SIMD (0.94 against 1.2) | no |
+
+A fourth, reading a scale without normalising it, could not be told from noise. All four were reverted; the branch holds none of them.
+
+What this says: the compiler's vectoriser does not turn a 16-byte unit into the handful of `i32x4.dot_i16x8_s` instructions it could be, and no arrangement of safe scalar source changed that. The 7.4 measured earlier came from a loop over weights already unpacked to bytes with no per-unit work around it. Reaching it needs the kernel written with WebAssembly's SIMD operations by name, which `crates/exact` cannot hold as it stands (`#![forbid(unsafe_code)]`, and no equality test runs under WebAssembly), or generated, as row 13 plans. That is question 3 below, and it is where this prototype stops.
+
 Not measured: the page itself, since a changed engine is refused by decision 80 until the kernel seals its address, and resealing needs the SDK image; WebGPU; more than one thread; a longer context, where attention grows. The per-stage profile could not be taken: `profile.mjs` against the published page stalled twice in headless Chrome after the model had downloaded.
 
 ### What must be proved, and what is only tested
