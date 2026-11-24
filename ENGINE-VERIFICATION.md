@@ -3399,3 +3399,34 @@ Planted in the crate's `screen_tests` the same day:
 The first two of these passed before the test held halves the screen keeps exactly, so that case was added. A third defect tried against `engine_en_123`, a binary32 head given to the screen as halves, changed nothing: its bytes read as halves hold one that is not finite, and the screen is `None` either way.
 
 The scaffolded test failed first with `EN-123 is registered and not built`. As with EN-122, the implementation was written before the ID was registered.
+
+## EN-124, the engine requires WebAssembly SIMD
+
+`engine-build` passes `-Ctarget-feature=+simd128`, so the page's module needs a browser with WebAssembly SIMD, which every browser the page supports has, and the compiler vectorises the module where it can. With it the module is 2,059,170 bytes by `just engine-build`, smaller than without (2,068,676).
+
+The q4 unit sums are written with WebAssembly's SIMD functions by name, from `core::arch::wasm32`, with no `unsafe`: `row_of_thirty_twos` takes a whole row of 32-wide units with no zero points in one call, each unit's sixteen bytes split into low and high halves by a mask and a shift, widened to sixteen bits, and multiplied against the unit's four code vectors by `i32x4.dot_i16x8_s`, whose pair sums are at most 2 * 15 * 32768 and exact; the code vectors are built once for the input. Other units take `sixteens`, sixteen bytes at a time the same way, and a scalar loop for what is left. The zero point leaves the sum, `sum((n - z) * c) = sum(n * c) - z * sum(c)`, with each unit's code total found once. A row's scales are read in one pass as whole numbers and powers, not made odd, and each unit's input power and block are found once for the matrix. Another target compiles no SIMD function and takes the scalar loop.
+
+What is checked. `engine_en_124` builds the module the page loads, holds 48 random 4-bit slices in it by `slices_hold` and multiplies them by `slices_run` in Node, and multiplies the same slices natively, where no SIMD function is compiled: every row's bits equal, over whole rows of 32-wide units, packed zero points, blocks of 16, 64 and 256, ragged widths, and half and binary32 scales. The crate's own equality tests (EN-122, EN-123) also passed compiled to `wasm32-wasip1` with `simd128` and run in Node on 2026-11-24; the SDK image has no `wasm32-wasip1` target, so that run is not in the gate, and `engine_en_124` is the gate for the SIMD path.
+
+Measured on 2026-11-24, wasm32 with `simd128`, Node 22, one thread, on this machine at half to four fifths load from other work:
+
+| | main | EN-122 and EN-123 | EN-124 |
+| --- | ---: | ---: | ---: |
+| q4 product, 8,960 by 1,536 | 38 to 45 ms | 6.9 to 13 ms | 3.7 ms |
+| the same, multiply-adds a second | 0.36 to 0.41 G | 1.0 to 2.0 G | 3.7 G |
+| Qwen3-0.6B, a token, two-pass pick, median | 2.34 to 2.54 s | 1.3 to 1.4 s | 0.43 to 0.47 s |
+
+Every run gave the reference's first 12 ids. A token is about 5.5 times main's. Single-thread read bandwidth here is 14 to 17 GB/s in WebAssembly, and the model reads about 0.5 GB a token with the two-pass pick, so one thread's ceiling is about 30 tokens a second; the engine is at about a tenth of it. A profile after the kernel puts 44 % of the time in the product's per-row work around the sums, 13 % in the kernel itself, 11 % in the head's screen and the rest in attention, allocation and the norms.
+
+### The gate: `cargo test -p repo-conformance --test engine engine_en_124`
+
+Planted on 2026-11-24:
+
+| Planted | Result |
+| --- | --- |
+| `row_of_thirty_twos` masking the low half to three bits (`u8x16_splat(7)`) | rejected: `the module's slices do not give the crate's rows` |
+| `sixteens` dropping the last eight high codes (`i32x4_splat(0)`) | rejected: `the module's slices do not give the crate's rows` |
+| `-Ctarget-feature=+simd128` removed from `engine-build` | rejected: `engine-build must build the module with WebAssembly SIMD` |
+| none | passed |
+
+The first two pass every native test, since no SIMD function is compiled there: only a run of the module catches them. The scaffolded test failed first with `EN-124 is registered and not built`. As with EN-122 and EN-123, the kernel was written before the ID was registered.

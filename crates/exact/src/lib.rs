@@ -622,6 +622,44 @@ impl Q4Scales<'_> {
         read.ok_or(ExactError::ScaleNotFinite)
     }
 
+    /// The scales of `whole.len()` groups from `first`, each as a whole number
+    /// and a power of two it is worth: the value [`Self::at`] gives, with the
+    /// whole number as the float stores it and not made odd, so the pass has
+    /// no count of trailing zeros and no branch but the one refusal. The
+    /// caller has checked the length.
+    fn row_at(self, first: usize, whole: &mut [i32], power: &mut [i32]) -> Result<(), ExactError> {
+        let (bytes, width, format) = match self {
+            Self::F32(bytes) => (bytes, 4, &BINARY32),
+            Self::F16(bytes) => (bytes, 2, &BINARY16),
+        };
+        let fraction_mask = (1u32 << format.fraction_bits) - 1;
+        let exponent_mask = (1u32 << format.exponent_bits) - 1;
+        let lowest = 1 - format.bias - format.fraction_bits as i32;
+        let mut not_finite = false;
+        for ((stored, whole), power) in bytes[first * width..]
+            .chunks_exact(width)
+            .zip(whole.iter_mut())
+            .zip(power.iter_mut())
+        {
+            let bits = if width == 2 {
+                u32::from(u16::from_le_bytes([stored[0], stored[1]]))
+            } else {
+                u32::from_le_bytes([stored[0], stored[1], stored[2], stored[3]])
+            };
+            let biased = (bits >> format.fraction_bits) & exponent_mask;
+            not_finite |= biased == exponent_mask;
+            let hidden = u32::from(biased != 0) << format.fraction_bits;
+            let magnitude = ((bits & fraction_mask) | hidden) as i32;
+            let sign = -((bits >> (format.fraction_bits + format.exponent_bits)) as i32 & 1);
+            *whole = (magnitude ^ sign) - sign;
+            *power = lowest + biased.max(1) as i32 - 1;
+        }
+        if not_finite {
+            return Err(ExactError::ScaleNotFinite);
+        }
+        Ok(())
+    }
+
     /// Group `group`'s scale as [`Self::at`] gives it, its whole number in an
     /// `i32`: a half's has at most 11 bits and a binary32's at most 24, so
     /// neither needs the `i128` a [`Dyadic`] carries. The caller has checked
@@ -1355,15 +1393,169 @@ type Wide = Alphabet<i16, Full<i16>>;
 struct Places {
     low: Vec<i16>,
     high: Vec<i16>,
+    /// The sum of each unit's codes: at most 256 of sixteen bits, below 2^23.
+    totals: Vec<i32>,
+    /// Each unit's input power and the weight block it lies in: the same for
+    /// every row, so found once for the matrix and not by a division at
+    /// every unit of every row.
+    powers: Vec<i32>,
+    blocks: Vec<usize>,
+    /// Each group of 32 codes as four vectors, for [`row_of_thirty_twos`].
+    #[cfg(target_arch = "wasm32")]
+    vectors: Vec<[core::arch::wasm32::v128; 4]>,
 }
 
 impl Places {
-    fn of(input: &Activations) -> Self {
+    fn of(input: &Activations, unit: usize, block: usize) -> Self {
+        let unit = unit.max(1);
+        let units = input.codes.len().div_ceil(unit);
+        let low: Vec<i16> = input.codes.iter().step_by(2).copied().collect();
+        let high: Vec<i16> = input.codes.iter().skip(1).step_by(2).copied().collect();
         Self {
-            low: input.codes.iter().step_by(2).copied().collect(),
-            high: input.codes.iter().skip(1).step_by(2).copied().collect(),
+            #[cfg(target_arch = "wasm32")]
+            vectors: code_vectors(&low, &high),
+            powers: (0..units).map(|u| input.exponent_at(u * unit)).collect(),
+            blocks: (0..units).map(|u| u * unit / block.max(1)).collect(),
+            low,
+            high,
+            totals: input
+                .codes
+                .chunks(unit)
+                .map(|codes| codes.iter().map(|&code| i32::from(code)).sum())
+                .collect(),
         }
     }
+}
+
+/// As many whole runs of sixteen bytes as `bytes`, `low` and `high` hold, each
+/// byte's low half times its low code and high half times its high code,
+/// added up: the sum, and how many bytes it took. The halves are the codes as
+/// stored, 0 to 15; the zero point is taken off by the caller.
+///
+/// On WebAssembly the sixteen bytes are one vector: their halves are parted
+/// by a mask and a shift, widened to sixteen bits, and each eight multiplied
+/// and added in pairs by `i32x4.dot_i16x8_s`, whose pair sums are at most
+/// 2 * 15 * 32768 and so exact; four such vectors a run, at most eight runs a
+/// unit, stay below 2^27 a lane. The same integers as the loop that follows
+/// it in [`unit_sums_row`], which takes what is left and every byte on other
+/// targets.
+#[cfg(target_arch = "wasm32")]
+#[target_feature(enable = "simd128")]
+fn sixteens(bytes: &[u8], low: &[i16], high: &[i16]) -> (i32, usize) {
+    use core::arch::wasm32::{
+        i16x8, i32x4_add, i32x4_dot_i16x8, i32x4_extract_lane, i32x4_splat,
+        u16x8_extend_high_u8x16, u16x8_extend_low_u8x16, u8x16, u8x16_shr, u8x16_splat, v128_and,
+    };
+    let eight = |c: &[i16]| i16x8(c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]);
+    let mask = u8x16_splat(15);
+    let mut sum = i32x4_splat(0);
+    let mut taken = 0;
+    for ((b, l), h) in bytes
+        .chunks_exact(16)
+        .zip(low.chunks_exact(16))
+        .zip(high.chunks_exact(16))
+    {
+        let run = u8x16(
+            b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13],
+            b[14], b[15],
+        );
+        let lows = v128_and(run, mask);
+        let highs = u8x16_shr(run, 4);
+        sum = i32x4_add(
+            sum,
+            i32x4_add(
+                i32x4_add(
+                    i32x4_dot_i16x8(u16x8_extend_low_u8x16(lows), eight(&l[..8])),
+                    i32x4_dot_i16x8(u16x8_extend_high_u8x16(lows), eight(&l[8..])),
+                ),
+                i32x4_add(
+                    i32x4_dot_i16x8(u16x8_extend_low_u8x16(highs), eight(&h[..8])),
+                    i32x4_dot_i16x8(u16x8_extend_high_u8x16(highs), eight(&h[8..])),
+                ),
+            ),
+        );
+        taken += 16;
+    }
+    (
+        i32x4_extract_lane::<0>(sum)
+            + i32x4_extract_lane::<1>(sum)
+            + i32x4_extract_lane::<2>(sum)
+            + i32x4_extract_lane::<3>(sum),
+        taken,
+    )
+}
+
+/// Every whole group of 32 codes as four vectors of eight: the low places'
+/// first and last eight, then the high places'.
+#[cfg(target_arch = "wasm32")]
+#[target_feature(enable = "simd128")]
+fn code_vectors(low: &[i16], high: &[i16]) -> Vec<[core::arch::wasm32::v128; 4]> {
+    use core::arch::wasm32::i16x8;
+    let eight = |c: &[i16]| i16x8(c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]);
+    low.chunks_exact(16)
+        .zip(high.chunks_exact(16))
+        .map(|(l, h)| {
+            [
+                eight(&l[..8]),
+                eight(&l[8..]),
+                eight(&h[..8]),
+                eight(&h[8..]),
+            ]
+        })
+        .collect()
+}
+
+/// A whole row of units of 32 with one zero point, the commonest shape: each
+/// unit's sixteen bytes against its four code vectors, as [`sixteens`] takes
+/// a run, with the zero point taken off by the unit's total. One call a row,
+/// so the vectors stay in the machine's registers from unit to unit.
+#[cfg(target_arch = "wasm32")]
+#[target_feature(enable = "simd128")]
+fn row_of_thirty_twos(
+    bytes: &[u8],
+    vectors: &[[core::arch::wasm32::v128; 4]],
+    totals: &[i32],
+    zero: i32,
+    sums: &mut [i32],
+) {
+    use core::arch::wasm32::{
+        i32x4_add, i32x4_dot_i16x8, i32x4_extract_lane, u16x8_extend_high_u8x16,
+        u16x8_extend_low_u8x16, u8x16, u8x16_shr, u8x16_splat, v128_and,
+    };
+    let mask = u8x16_splat(15);
+    for ((b, c), (sum, total)) in bytes
+        .chunks_exact(16)
+        .zip(vectors)
+        .zip(sums.iter_mut().zip(totals))
+    {
+        let run = u8x16(
+            b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13],
+            b[14], b[15],
+        );
+        let lows = v128_and(run, mask);
+        let highs = u8x16_shr(run, 4);
+        let four = i32x4_add(
+            i32x4_add(
+                i32x4_dot_i16x8(u16x8_extend_low_u8x16(lows), c[0]),
+                i32x4_dot_i16x8(u16x8_extend_high_u8x16(lows), c[1]),
+            ),
+            i32x4_add(
+                i32x4_dot_i16x8(u16x8_extend_low_u8x16(highs), c[2]),
+                i32x4_dot_i16x8(u16x8_extend_high_u8x16(highs), c[3]),
+            ),
+        );
+        *sum = i32x4_extract_lane::<0>(four)
+            + i32x4_extract_lane::<1>(four)
+            + i32x4_extract_lane::<2>(four)
+            + i32x4_extract_lane::<3>(four)
+            - zero * *total;
+    }
+}
+
+/// No run is taken as a vector on a target without WebAssembly's.
+#[cfg(not(target_arch = "wasm32"))]
+fn sixteens(_bytes: &[u8], _low: &[i16], _high: &[i16]) -> (i32, usize) {
+    (0, 0)
 }
 
 /// One row's unit sums, each in an `i32`: a weight is its code less its
@@ -1385,29 +1577,48 @@ fn unit_sums_row(
 ) {
     let unit = matrix.block.min(input.group);
     let padded = matrix.blocks() * matrix.block;
+    #[cfg(target_arch = "wasm32")]
+    if unit == 32
+        && matrix.columns.is_multiple_of(32)
+        && matrix.zeros == Q4Zeros::Eight
+        && places.vectors.len() == sums.len()
+    {
+        let first = row * padded / 2;
+        row_of_thirty_twos(
+            &matrix.codes[first..first + matrix.columns / 2],
+            &places.vectors,
+            &places.totals,
+            8,
+            sums,
+        );
+        return;
+    }
     for (u, sum) in sums.iter_mut().enumerate() {
         let start = u * unit;
         let used = unit.min(matrix.columns - start);
-        let zero = i32::from(matrix.zero(row, start / matrix.block));
+        let zero = i32::from(matrix.zero(row, places.blocks[u]));
         let first = row * padded + start;
         *sum = if first.is_multiple_of(2) && start.is_multiple_of(2) {
             // The unit starts on a whole byte and an even place, as every
             // unit of a whole group does. A ragged unit's last byte has no
             // high half in use, and `high` is then one shorter.
+            // The zero point leaves the sum: the sum of `(n - z) * c` is the
+            // sum of `n * c` less `z` times the sum of `c`.
             let bytes = &matrix.codes[first / 2..first / 2 + used.div_ceil(2)];
             let low = &places.low[start / 2..start / 2 + used.div_ceil(2)];
             let high = &places.high[start / 2..start / 2 + used / 2];
-            let lows: i32 = bytes
+            let (runs, taken) = sixteens(bytes, low, high);
+            let lows: i32 = bytes[taken..]
                 .iter()
-                .zip(low)
-                .map(|(&byte, &code)| (i32::from(byte & 0x0f) - zero) * i32::from(code))
+                .zip(&low[taken..])
+                .map(|(&byte, &code)| i32::from(byte & 0x0f) * i32::from(code))
                 .sum();
-            let highs: i32 = bytes
+            let highs: i32 = bytes[taken..]
                 .iter()
-                .zip(high)
-                .map(|(&byte, &code)| (i32::from(byte >> 4) - zero) * i32::from(code))
+                .zip(&high[taken.min(high.len())..])
+                .map(|(&byte, &code)| i32::from(byte >> 4) * i32::from(code))
                 .sum();
-            lows + highs
+            runs + lows + highs - zero * places.totals[u]
         } else {
             // A short vector's odd unit starts mid-byte.
             (0..used)
@@ -1428,7 +1639,7 @@ pub fn q4_unit_sums(input: &Activations, matrix: &Q4Matrix<'_>) -> Result<Vec<i6
     matrix.check(input.codes.len())?;
     let unit = matrix.block.min(input.group);
     let units = matrix.columns.div_ceil(unit);
-    let places = Places::of(input);
+    let places = Places::of(input, unit, matrix.block);
     let mut row_sums = vec![0i32; units];
     let mut sums = Vec::with_capacity(matrix.rows * units);
     for row in 0..matrix.rows {
@@ -1546,11 +1757,15 @@ pub fn q4_product_with(
     let units = matrix.columns.div_ceil(unit);
     let blocks = matrix.blocks();
     let carry = i64::from(bits_of(units as u128));
-    let places = Places::of(&activations);
+    let places = Places::of(&activations, unit, matrix.block);
     let mut sums = vec![0i32; units];
     // A unit's sum is below 2^27 in size and a scale's whole number below
     // 2^24, so each product is below 2^51 and is held in an `i64`.
     let mut terms = vec![(0i64, 0i32); units];
+    let (mut wholes, mut scale_powers) = (vec![0i32; units], vec![0i32; units]);
+    // A unit is a block when the blocks are no wider than the input's groups,
+    // and a row's scales are then read in one pass.
+    let unit_is_block = unit == matrix.block;
     (0..matrix.rows)
         .map(|row| {
             unit_sums_row(&activations, &places, matrix, row, &mut sums);
@@ -1558,12 +1773,19 @@ pub fn q4_product_with(
             // highest power any of their bits reaches.
             let mut lowest = i64::MAX;
             let mut highest = i64::MIN;
-            for (u, term) in terms.iter_mut().enumerate() {
-                let (whole, exponent) = matrix
+            if unit_is_block {
+                matrix
                     .scales
-                    .narrow_at(row * blocks + u * unit / matrix.block)?;
+                    .row_at(row * blocks, &mut wholes, &mut scale_powers)?;
+            }
+            for (u, term) in terms.iter_mut().enumerate() {
+                let (whole, exponent) = if unit_is_block {
+                    (wholes[u], scale_powers[u])
+                } else {
+                    matrix.scales.narrow_at(row * blocks + places.blocks[u])?
+                };
                 let product = i64::from(sums[u]) * i64::from(whole);
-                let power = exponent - activations.exponent_at(u * unit);
+                let power = exponent - places.powers[u];
                 *term = (product, power);
                 if product != 0 {
                     let bits = i64::from(64 - product.unsigned_abs().leading_zeros());

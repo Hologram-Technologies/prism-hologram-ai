@@ -13170,3 +13170,177 @@ fn engine_en_123() {
         );
     }
 }
+
+/// `EN-124`: The engine requires WebAssembly SIMD: engine-build compiles hologram-ai-wasm with simd128, and crates/exact's q4 unit sums take a whole row of 32-wide units with no zero points in one call that multiplies each unit's sixteen bytes against its four code vectors by i32x4.dot_i16x8_s, built once for the input, and other units sixteen bytes at a time the same way, with the zero point taken out of the sum by the unit's code total; a row's scales are read in one pass and each unit's power and block found once for the matrix. Written with WebAssembly's SIMD functions by name and no unsafe code, and checked equal to the product as first written by the crate's tests compiled to wasm32 with simd128 and run in Node, as well as natively
+#[test]
+fn engine_en_124() {
+    use hologram_ai_cpu_decode::Slice;
+    use hologram_ai_exact::{Q4Matrix, Q4Scales, Q4Zeros};
+    // The page's module is built with SIMD on, and the kernels are written
+    // with its operations.
+    let justfile = std::fs::read_to_string(root().join("Justfile")).expect("the Justfile");
+    let build = justfile
+        .split("\nengine-build out:")
+        .nth(1)
+        .and_then(|rest| rest.split("\n\n").next())
+        .expect("the Justfile has an `engine-build` recipe");
+    assert!(
+        build.contains(r#"$'\x1f'"-Ctarget-feature=+simd128""#),
+        "engine-build must build the module with WebAssembly SIMD:\n{build}"
+    );
+    let source = std::fs::read_to_string(root().join("crates/exact/src/lib.rs"))
+        .expect("crates/exact's source");
+    for needle in [
+        "#[target_feature(enable = \"simd128\")]\nfn sixteens(",
+        "#[target_feature(enable = \"simd128\")]\nfn row_of_thirty_twos(",
+        "i32x4_dot_i16x8(",
+    ] {
+        assert!(
+            source.contains(needle),
+            "crates/exact must keep its SIMD kernel: {needle}"
+        );
+    }
+
+    // The same slices multiplied natively, where no SIMD function is
+    // compiled, and by the module, where they are: every row equal.
+    let mut state = 0x6a09_e667_bb67_ae85u64;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let mut cases = Vec::new();
+    let mut rows_compared = 0;
+    for case in 0..48u32 {
+        let block = [32usize, 32, 32, 16, 64, 256][case as usize % 6];
+        let ragged = case % 5 == 4;
+        let columns = if ragged {
+            1 + (next() % (3 * block as u64)) as usize
+        } else {
+            block * (1 + (next() % 8) as usize)
+        };
+        let rows = 1 + (next() % 24) as usize;
+        let blocks = columns.div_ceil(block);
+        let codes: Vec<u8> = (0..rows * blocks * block / 2)
+            .map(|_| next() as u8)
+            .collect();
+        let halves = case % 2 == 0;
+        let scales: Vec<u8> = (0..rows * blocks)
+            .flat_map(|_| {
+                if halves {
+                    let exponent = 11 + (next() % 4) as u16;
+                    ((((next() & 1) as u16) << 15) | (exponent << 10) | (next() as u16 & 0x3ff))
+                        .to_le_bytes()
+                        .to_vec()
+                } else {
+                    let exponent = 118 + (next() % 6) as u32;
+                    ((((next() & 1) as u32) << 31) | (exponent << 23) | (next() as u32 & 0x7f_ffff))
+                        .to_le_bytes()
+                        .to_vec()
+                }
+            })
+            .collect();
+        let packed = case % 3 == 2;
+        let zeros: Vec<u8> = (0..rows * blocks.div_ceil(2))
+            .map(|_| next() as u8)
+            .collect();
+        let matrix = Q4Matrix {
+            codes: &codes,
+            scales: if halves {
+                Q4Scales::F16(&scales)
+            } else {
+                Q4Scales::F32(&scales)
+            },
+            zeros: if packed {
+                Q4Zeros::Packed(&zeros)
+            } else {
+                Q4Zeros::Eight
+            },
+            rows,
+            columns,
+            block,
+        };
+        let input: Vec<u32> = (0..columns)
+            .map(|_| {
+                let exponent = 122 + (next() % 9) as u32;
+                (((next() & 1) as u32) << 31) | (exponent << 23) | (next() as u32 & 0x7f_ffff)
+            })
+            .collect();
+        let slice = Slice::Q4(matrix);
+        let native = slice.product(&input).expect("a well formed slice");
+        rows_compared += native.len();
+        let held = slice.to_bytes();
+        let mut record = Vec::new();
+        record.extend(case.to_le_bytes());
+        record.extend(0u32.to_le_bytes());
+        record.extend((held.len() as u32).to_le_bytes());
+        record.extend(&held);
+        let mut answer = 0u32.to_le_bytes().to_vec();
+        answer.extend(native.iter().flat_map(|bits| bits.to_le_bytes()));
+        cases.push(serde_json::json!({
+            "number": case,
+            "hold": slice_hex(&record),
+            "input": slice_hex(&input.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>()),
+            "answer": slice_hex(&answer),
+        }));
+    }
+    assert!(rows_compared > 300, "{rows_compared} rows were compared");
+    let module = built_module();
+    let target = target_dir();
+    let listed = target.join("en-124-cases.json");
+    std::fs::write(&listed, serde_json::to_string(&cases).expect("JSON")).expect("written");
+    let script = target.join("en-124-browser.mjs");
+    std::fs::write(&script, SLICES_BROWSER_CHECK).expect("the script is written");
+    let ran = std::process::Command::new("node")
+        .arg(&script)
+        .arg(&module)
+        .arg(&listed)
+        .output()
+        .expect("node runs the module the page loads");
+    assert!(
+        ran.status.success(),
+        "the module's slices do not give the crate's rows:\n{}{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&ran.stdout).contains(&format!("agreed {}", cases.len())),
+        "the module was not asked every slice"
+    );
+}
+
+fn slice_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Holds each slice in the module as a helper does, runs it on its input, and
+/// requires the answer's bytes to be the crate's.
+const SLICES_BROWSER_CHECK: &str = r#"
+import { readFileSync } from "node:fs";
+
+const [, , modulePath, casesPath] = process.argv;
+const cases = JSON.parse(readFileSync(casesPath, "utf8"));
+const { instance } = await WebAssembly.instantiate(readFileSync(modulePath), { kernel: { ask: () => 0, product: () => 1 } });
+const call = instance.exports;
+const unhex = (text) => Uint8Array.from(text.match(/../g) ?? [], (pair) => parseInt(pair, 16));
+const enhex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+const given = (bytes, use) => {
+  const at = call.allocate(bytes.length);
+  new Uint8Array(call.memory.buffer).set(bytes, at);
+  try { return use(at, bytes.length); } finally { call.release(at); }
+};
+
+let agreed = 0;
+for (const c of cases) {
+  const held = given(unhex(c.hold), (at, len) => call.slices_hold(at, len));
+  if (held !== 0) throw new Error(`slice ${c.number}: slices_hold said ${held}`);
+  const said = given(unhex(c.input), (at, len) => call.slices_run(at, len, c.number));
+  const answer = enhex(new Uint8Array(call.memory.buffer).slice(call.result_at(), call.result_at() + call.result_len()));
+  if (said !== 0 || answer !== c.answer) {
+    throw new Error(`slice ${c.number}: the module said ${said} ${answer.slice(0, 80)}, the crate ${c.answer.slice(0, 80)}`);
+  }
+  agreed += 1;
+}
+console.log(`agreed ${agreed}`);
+"#;

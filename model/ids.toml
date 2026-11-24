@@ -1217,3 +1217,9 @@ id = "EN-123"
 level = "build"
 suite = "engine"
 statement = "The greedy token is found without every logit: crates/exact's HeadScreen holds a head of halves on 8-bit codes, each half within half a step of its code, and gives from the input's sixteen-bit codes a lower and an upper whole number for every row; cpu-decode's pick_with multiplies exactly only the rows whose upper bound is not below the best lower bound by more than one part in 2^22, and picks among them as greedy does, so its token is greedy's of the step's logits and the session is the step's. A head the screen does not read, or an input it cannot bound within its words, takes every row as before. Checked on every fixture family against step and greedy, and in the crate against the exact product on rows that differ, nearly tie and tie; not proved in Lean"
+
+[[id]]
+id = "EN-124"
+level = "build"
+suite = "engine"
+statement = "The engine requires WebAssembly SIMD: engine-build compiles hologram-ai-wasm with simd128, and crates/exact's q4 unit sums take a whole row of 32-wide units with no zero points in one call that multiplies each unit's sixteen bytes against its four code vectors by i32x4.dot_i16x8_s, built once for the input, and other units sixteen bytes at a time the same way, with the zero point taken out of the sum by the unit's code total; a row's scales are read in one pass and each unit's power and block found once for the matrix. Written with WebAssembly's SIMD functions by name and no unsafe code, and checked equal to the product as first written by the crate's tests compiled to wasm32 with simd128 and run in Node, as well as natively"
