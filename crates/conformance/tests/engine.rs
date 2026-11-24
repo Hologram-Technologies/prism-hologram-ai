@@ -12931,3 +12931,160 @@ fn engine_en_113() {
     assert_eq!(slices(7, 7, layers), second, "layer 1's slices once held");
     assert_eq!(wasm::decode_clear(), 0);
 }
+
+/// `EN-122`: The exact products and the rounding take narrow forms that give the wide register's bits: crates/exact's q4_product_with takes a unit's sum two weights a byte in an i32 and adds a row in one i64 when its powers and carries fit 62 bits, dense_product_with reads a group of output-major halves without a branch and adds a row in one i128 within 126 bits, round_exact rounds its i128 by one count of leading zeros, round_to_binary32 forms the register's magnitude once, and cpu-decode's attention sums in Sum, an i128 that moves to the register at the first term past 125 bits; a row or a sum past its bound takes the wide register as before, and each is checked equal to the product, the rounding and the register as first written, kept in the crate's tests
+#[test]
+fn engine_en_122() {
+    use hologram_ai_exact::{
+        q4_product_with, quantise_with, Dyadic, Grouping, Q4Matrix, Q4Scales, Q4Zeros, Scheme,
+        Width,
+    };
+    // The crate's own equality tests are the gate for every format, layout
+    // and bound; `just test` runs them. They must be there, and compare
+    // against what was first written, not against the narrow forms.
+    let source = std::fs::read_to_string(root().join("crates/exact/src/lib.rs"))
+        .expect("crates/exact's source");
+    for needle in [
+        "const NARROW_BITS: i64 = 62;",
+        "const WHOLE_BITS: i64 = 126;",
+        "const SUM_BITS: i64 = 125;",
+        "#[cfg(test)]\nfn q4_unit_sums_reference(",
+        "#[cfg(test)]\nfn q4_product_reference(",
+        "#[cfg(test)]\nfn dense_product_reference(",
+        "#[cfg(test)]\nfn round_exact_reference(",
+        "#[cfg(test)]\nfn round_to_binary32_reference(",
+        "fn unit_sums_are_the_reference_sums()",
+        "fn rows_are_the_reference_rows()",
+        "fn a_row_past_the_bound_is_the_reference_row()",
+        "fn narrow_scales_are_the_dyadic_scales()",
+        "fn dense_rows_are_the_reference_rows()",
+        "fn a_group_reads_every_half_as_half_fixed()",
+        "fn a_half_that_is_not_finite_is_refused()",
+        "fn whole_rounding_is_the_register_rounding()",
+        "fn a_sum_rounds_as_the_register_does()",
+        "fn far_terms_move_to_the_register()",
+        "fn round_exact_is_the_register_rounding()",
+        "fn the_register_rounds_as_it_did()",
+    ] {
+        assert!(
+            source.contains(needle),
+            "crates/exact must keep its bound or its equality test: {needle}"
+        );
+    }
+    for reference in [
+        "fn q4_product_reference(",
+        "fn dense_product_reference(",
+        "fn round_exact_reference(",
+    ] {
+        let at = source.find(reference).expect("pinned above");
+        let body = &source[at..at + source[at..].find("\n}\n").expect("a body")];
+        assert!(
+            !body.contains("round_whole(") && !body.contains("round_to_binary32(&"),
+            "{reference} must round as first written, not by the form under test"
+        );
+    }
+
+    // The stage's formula, evaluated here with nothing of the crate's
+    // arithmetic: every term a code times a weight less eight times the
+    // scale's whole number, at the scale's power less the input group's, all
+    // added in one i128 at the lowest power and rounded to the nearest
+    // binary32, ties to even, by this function.
+    fn nearest(total: i128, power: i32) -> u32 {
+        if total == 0 {
+            return 0;
+        }
+        let sign = u32::from(total < 0) << 31;
+        let magnitude = total.unsigned_abs();
+        let top = 127 - magnitude.leading_zeros() as i32;
+        let (mut significand, mut exponent) = if top > 23 {
+            let drop = (top - 23) as u32;
+            let kept = (magnitude >> drop) as u32;
+            let rest = magnitude & ((1u128 << drop) - 1);
+            let half = 1u128 << (drop - 1);
+            let up = rest > half || (rest == half && kept % 2 == 1);
+            (kept + u32::from(up), top + power)
+        } else {
+            ((magnitude as u32) << (23 - top), top + power)
+        };
+        if significand == 1 << 24 {
+            significand >>= 1;
+            exponent += 1;
+        }
+        assert!(
+            (-126..=127).contains(&exponent),
+            "the rows here stay in binary32's normal range"
+        );
+        sign | (((exponent + 127) as u32) << 23) | (significand & 0x7f_ffff)
+    }
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let scheme = Scheme {
+        width: Width::Sixteen,
+        grouping: Grouping::Groups,
+    };
+    let mut rows_checked = 0;
+    for case in 0..300 {
+        let (rows, columns) = (1 + (next() % 4) as usize, 32 * (1 + (next() % 5) as usize));
+        let blocks = columns / 32;
+        let codes: Vec<u8> = (0..rows * columns / 2).map(|_| next() as u8).collect();
+        // Half scales within four powers of one another, either sign, and
+        // inputs within six: a row's powers then stay close, as real rows'
+        // do, and the i128 below holds it with room.
+        let scales: Vec<u8> = (0..rows * blocks)
+            .flat_map(|_| {
+                let exponent = 12 + (next() % 5) as u16;
+                let half =
+                    (((next() & 1) as u16) << 15) | (exponent << 10) | (next() as u16 & 0x3ff);
+                half.to_le_bytes()
+            })
+            .collect();
+        let input: Vec<u32> = (0..columns)
+            .map(|_| {
+                let exponent = 124 + (next() % 7) as u32;
+                (((next() & 1) as u32) << 31) | (exponent << 23) | (next() as u32 & 0x7f_ffff)
+            })
+            .collect();
+        let matrix = Q4Matrix {
+            codes: &codes,
+            scales: Q4Scales::F16(&scales),
+            zeros: Q4Zeros::Eight,
+            rows,
+            columns,
+            block: 32,
+        };
+        let activations = quantise_with(&input, scheme).expect("finite inputs");
+        let got = q4_product_with(&input, &matrix, scheme).expect("a well formed matrix");
+        assert_eq!(got.len(), rows, "one output a row");
+        for (row, &answer) in got.iter().enumerate() {
+            let mut terms = Vec::new();
+            for k in 0..columns {
+                let g = row * columns + k;
+                let weight = i128::from((codes[g / 2] >> (4 * (g % 2))) & 0x0f) - 8;
+                let at = 2 * (row * blocks + k / 32);
+                let scale = Dyadic::from_binary16(u16::from_le_bytes([scales[at], scales[at + 1]]))
+                    .expect("a finite scale");
+                terms.push((
+                    i128::from(activations.codes()[k]) * weight * scale.mantissa,
+                    scale.exponent - activations.exponents()[k / 32],
+                ));
+            }
+            let lowest = terms.iter().map(|&(_, power)| power).min().expect("a term");
+            let total: i128 = terms
+                .iter()
+                .map(|&(product, power)| product << (power - lowest) as u32)
+                .sum();
+            assert_eq!(
+                answer,
+                nearest(total, lowest),
+                "case {case}, row {row}: q4_product_with is not the formula's nearest binary32"
+            );
+            rows_checked += 1;
+        }
+    }
+    assert!(rows_checked >= 300, "{rows_checked} rows were evaluated");
+}

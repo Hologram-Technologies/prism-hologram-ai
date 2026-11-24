@@ -3332,3 +3332,28 @@ Planted on 2026-11-21:
 | --- | --- |
 | `slices_written` ignoring the range (`if false && !numbers.contains(&number)`) | rejected: `layer 0's slices` |
 | none | passed, with EN-52 and EN-112 |
+
+## EN-122, the exact products and the rounding in narrow words
+
+A row of a product is an exact sum of whole numbers times powers of two, so it has one value whatever holds it. `q4_product_with` takes a unit's sum two weights a byte in an `i32` and adds a row in one `i64` when its powers and carries fit 62 bits; `dense_product_with` reads a group of output-major halves without a branch and adds a row in one `i128` within 126 bits; `round_exact` rounds its `i128` by one count of leading zeros; `round_to_binary32` forms the register's magnitude once and takes the significand as one window of it; and `cpu-decode`'s attention sums in `Sum`, an `i128` that moves to the register at the first term past 125 bits. A row or a sum past its bound takes the wide register as before. No stage's definition changes, and `rotate` and `add` keep the lines KN-88 and KN-89 pin.
+
+What is checked equal, and to what. The product, the rounding and the register as first written are kept in `crates/exact` under `cfg(test)`, and the crate's tests compare the narrow forms to them: unit sums and rows on every block, with and without zero points, half and binary32 scales, ragged widths and both groupings, on close powers, on powers past each bound and across the binary32 range (`narrow_tests`, `dense_tests`); a scale's narrow read on all 65,536 halves; the branchless half read on all 65,536 halves; `Sum` on sums that stay narrow, that cancel and that move to the register (`sum_tests`); and the register's rounding on 75,600 registers (`register_tests`). `engine_en_122` requires those tests and the three bounds to be there and the references to round as first written, then evaluates 300 matrices of q4 rows from the stage's formula itself, each term a code times a weight less eight times the scale's whole number at the scale's power less the input group's, added in one `i128` and rounded by a rounding written in the test, and requires `q4_product_with`'s rows to be those.
+
+What Lean proves of it is KN-113: a row's sum is the same however its range is cut. That a unit's scale and a common power of two may be taken out of a sum is tested here, not proved.
+
+Measured on 2026-11-24 on Qwen3-0.6B q4f16, wasm32 with no SIMD, one thread, Node 22, this machine: a prompt id in 0.56 s against 1.5 to 2.2 on main and a token in about 1.03 s against 2.2, the first 12 ids those of `bench/references/qwen3-0.6b.json`. docs/EXACT_MATMUL_STUDY.md has the runs. The module is 2,068,676 bytes by `just engine-build`, under EN-26's 2,097,152.
+
+### The gate: `cargo test -p repo-conformance --test engine engine_en_122`
+
+Planted on 2026-11-24:
+
+| Planted | Result |
+| --- | --- |
+| a unit's high nibble read as its low (`i32::from(byte & 0x0f)` in the second pass) | rejected: `case 0, row 0: q4_product_with is not the formula's nearest binary32` |
+| the direct rounding's ties rounded up (`let up = dropped >= half;`) | rejected: `case 24, row 3: q4_product_with is not the formula's nearest binary32` |
+| the row's bound loosened (`const NARROW_BITS: i64 = 200;`) | rejected: `crates/exact must keep its bound or its equality test: const NARROW_BITS: i64 = 62;` |
+| none | passed |
+
+Planted in the crate's own tests the same day, each rejected by them: the row's bound at 200, ties away from even, the high nibble as the low, a hidden one given to subnormal halves, a half's sign dropped, a group's power off by one, a half that is not finite let through, `Sum`'s bound at 200, its shifts swapped, its held total dropped on the move to the register, the register's window one bit short, and its sticky bit ignored. One of these tests also caught a defect in the first rewrite of `round_to_binary32`: a value below the smallest subnormal has no bit at or above the last significand bit.
+
+The scaffolded test failed first with `EN-122 is registered and not built`. The implementation was written before the ID was registered, which is not R3's order.

@@ -704,3 +704,11 @@ Feature: kernel
     When lexlean verify checks Proofs.StageYarn in the gate
     Then yarn_kept and yarn_quarter hold for every frequency and pair
     And yarn_row_0 and yarn_attention_row_0 evaluate the stage, and kernel_kn_111 replays them through its integer reference over crates/exact's rope_frequencies and finds the same values
+
+  @KN-113 @build
+  Scenario: A q4 row's exact sum is the same however its range is cut: Lean proves, for every matrix, input, row, start and pair of lengths, that Engine.Stage.Q4Product::q4ProductSumPos and q4ProductSumNeg over early + later terms from k are the sum over the first early plus the sum over later terms from k + early (q4_sum_pos_cut, q4_sum_neg_cut), by induction and never at a fixture, so the sum taken by units, by tiles or by row slices is the row's sum; and that a total below 2^63 is unchanged in a 64-bit word and one below 2^127 in a 128-bit word (narrow_word_holds, whole_word_holds). Taking a unit's scale out of its sum and a common power of two out before the rounding are not proved: this LexLean proves nothing about a product of two variables
+    Given Engine.Stage.Q4Product::q4ProductSumPos and q4ProductSumNeg, and q4_sum_pos_cut and q4_sum_neg_cut in app/src/Proofs/StageQ4Cut.lex.tex
+    When lexlean verify checks Proofs.StageQ4Cut in the gate
+    Then q4_sum_pos_cut and q4_sum_neg_cut state the sum over early + later terms from k equals the sum over early from k plus the sum over later from k + early, with the matrix, the input, the row, k, early and later all free
+    And kernel_kn_113 requires those statements, each resting on three inductions on early and none on an evaluation, and the stage's sums to step one term at a time
+    And narrow_word_holds and whole_word_holds state a total below 2^63 is itself modulo 2^64 and one below 2^127 itself modulo 2^128
