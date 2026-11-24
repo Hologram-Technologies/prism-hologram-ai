@@ -575,6 +575,51 @@ impl Q4Scales<'_> {
         };
         read.ok_or(ExactError::ScaleNotFinite)
     }
+
+    /// Group `group`'s scale as [`Self::at`] gives it, its whole number in an
+    /// `i32`: a half's has at most 11 bits and a binary32's at most 24, so
+    /// neither needs the `i128` a [`Dyadic`] carries. The caller has checked
+    /// the length.
+    fn narrow_at(self, group: usize) -> Result<(i32, i32), ExactError> {
+        let (bits, format) = match self {
+            Self::F32(bytes) => {
+                let at = group * 4;
+                let word = [bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]];
+                (u32::from_le_bytes(word), &BINARY32)
+            }
+            Self::F16(bytes) => {
+                let at = group * 2;
+                (
+                    u32::from(u16::from_le_bytes([bytes[at], bytes[at + 1]])),
+                    &BINARY16,
+                )
+            }
+        };
+        let fraction = bits & ((1 << format.fraction_bits) - 1);
+        let biased = (bits >> format.fraction_bits) & ((1 << format.exponent_bits) - 1);
+        let negative = (bits >> (format.fraction_bits + format.exponent_bits)) & 1 == 1;
+        let lowest = 1 - format.bias - format.fraction_bits as i32;
+        if biased == (1 << format.exponent_bits) - 1 {
+            return Err(ExactError::ScaleNotFinite);
+        }
+        let (magnitude, exponent) = if biased == 0 {
+            (fraction, lowest)
+        } else {
+            (
+                fraction | (1 << format.fraction_bits),
+                lowest + biased as i32 - 1,
+            )
+        };
+        if magnitude == 0 {
+            return Ok((0, 0));
+        }
+        let zeros = magnitude.trailing_zeros();
+        let whole = (magnitude >> zeros) as i32;
+        Ok((
+            if negative { -whole } else { whole },
+            exponent + zeros as i32,
+        ))
+    }
 }
 
 /// The exact sum of products of each group of a q4 row with the input codes,
@@ -1258,10 +1303,103 @@ fn place_terms(terms: &[(i128, i32)]) -> Row {
 /// One wide input or weight value, admitted whole.
 type Wide = Alphabet<i16, Full<i16>>;
 
+/// An input's codes apart by place: those a byte's low half multiplies and
+/// those its high half multiplies, so a unit's two halves are each multiplied
+/// in one pass over its bytes.
+struct Places {
+    low: Vec<i16>,
+    high: Vec<i16>,
+}
+
+impl Places {
+    fn of(input: &Activations) -> Self {
+        Self {
+            low: input.codes.iter().step_by(2).copied().collect(),
+            high: input.codes.iter().skip(1).step_by(2).copied().collect(),
+        }
+    }
+}
+
+/// One row's unit sums, each in an `i32`: a weight is its code less its
+/// block's zero point, between -15 and 15, and a code is sixteen bits, so a
+/// unit of at most 256 products stays below 2^27 in size and no lane can
+/// overflow. An integer sum has one value however it is grouped, so these are
+/// the sums `uor-matmul`'s `dot_ref` gives ([`q4_unit_sums_reference`] in the
+/// tests), reached without a codec call per weight: each byte's low half
+/// meets the code at its even place and its high half the code at the odd
+/// place after it.
+///
+/// The caller has checked the matrix against the input's length.
+fn unit_sums_row(
+    input: &Activations,
+    places: &Places,
+    matrix: &Q4Matrix<'_>,
+    row: usize,
+    sums: &mut [i32],
+) {
+    let unit = matrix.block.min(input.group);
+    let padded = matrix.blocks() * matrix.block;
+    for (u, sum) in sums.iter_mut().enumerate() {
+        let start = u * unit;
+        let used = unit.min(matrix.columns - start);
+        let zero = i32::from(matrix.zero(row, start / matrix.block));
+        let first = row * padded + start;
+        *sum = if first.is_multiple_of(2) && start.is_multiple_of(2) {
+            // The unit starts on a whole byte and an even place, as every
+            // unit of a whole group does. A ragged unit's last byte has no
+            // high half in use, and `high` is then one shorter.
+            let bytes = &matrix.codes[first / 2..first / 2 + used.div_ceil(2)];
+            let low = &places.low[start / 2..start / 2 + used.div_ceil(2)];
+            let high = &places.high[start / 2..start / 2 + used / 2];
+            let lows: i32 = bytes
+                .iter()
+                .zip(low)
+                .map(|(&byte, &code)| (i32::from(byte & 0x0f) - zero) * i32::from(code))
+                .sum();
+            let highs: i32 = bytes
+                .iter()
+                .zip(high)
+                .map(|(&byte, &code)| (i32::from(byte >> 4) - zero) * i32::from(code))
+                .sum();
+            lows + highs
+        } else {
+            // A short vector's odd unit starts mid-byte.
+            (0..used)
+                .map(|i| {
+                    let g = first + i;
+                    let nibble = (matrix.codes[g / 2] >> (4 * (g % 2))) & 0x0f;
+                    (i32::from(nibble) - zero) * i32::from(input.codes[start + i])
+                })
+                .sum()
+        };
+    }
+}
+
 /// The exact sums of a q4 matrix's rows with `input`, one per unit: a unit is
 /// the smaller of a weight block and an input group, so each unit has one
 /// weight scale and one input power. Row after row, unit after unit.
 pub fn q4_unit_sums(input: &Activations, matrix: &Q4Matrix<'_>) -> Result<Vec<i64>, ExactError> {
+    matrix.check(input.codes.len())?;
+    let unit = matrix.block.min(input.group);
+    let units = matrix.columns.div_ceil(unit);
+    let places = Places::of(input);
+    let mut row_sums = vec![0i32; units];
+    let mut sums = Vec::with_capacity(matrix.rows * units);
+    for row in 0..matrix.rows {
+        unit_sums_row(input, &places, matrix, row, &mut row_sums);
+        sums.extend(row_sums.iter().map(|&sum| i64::from(sum)));
+    }
+    Ok(sums)
+}
+
+/// The unit sums as they were first written, each weight decoded by
+/// `uor-matmul`'s `Offset` codec and each unit summed by its `dot_ref`: what
+/// [`q4_unit_sums`] is checked equal to.
+#[cfg(test)]
+fn q4_unit_sums_reference(
+    input: &Activations,
+    matrix: &Q4Matrix<'_>,
+) -> Result<Vec<i64>, ExactError> {
     matrix.check(input.codes.len())?;
     let mut table = [Nibble::new(0).map_err(|_| ExactError::NoExactCodec)?; 16];
     for (code, entry) in (0i8..).zip(table.iter_mut()) {
@@ -1293,15 +1431,136 @@ pub fn q4_unit_sums(input: &Activations, matrix: &Q4Matrix<'_>) -> Result<Vec<i6
     Ok(sums)
 }
 
+/// The bits a row's total may take in an `i64`, its sign aside, with one to
+/// spare.
+const NARROW_BITS: i64 = 62;
+
+/// The bits a row's total may take in an `i128`, likewise: the bound
+/// [`place_terms`] holds its own sum to.
+const WHOLE_BITS: i64 = 126;
+
+/// The binary32 bit pattern nearest `value * 2^power`, ties to even, as
+/// [`round_to_binary32`] gives it for the same value placed in a [`Row`]: the
+/// leading one found by one count of leading zeros and the 24 bits after it
+/// taken by one shift, where the register is read a bit at a time.
+fn round_whole(value: i128, power: i32) -> u32 {
+    const INFINITY: u32 = 0x7f80_0000;
+    if value == 0 {
+        return 0;
+    }
+    let sign = if value < 0 { 1u32 << 31 } else { 0 };
+    let magnitude = value.unsigned_abs();
+    // The value lies in [2^top, 2^(top + 1)).
+    let top = i64::from(power) + i64::from(bits_of(magnitude)) - 1;
+    if top > 127 {
+        return sign | INFINITY;
+    }
+    // The power of two the last significand bit stands for.
+    let unit = (top - 23).max(-149);
+    let drop = unit - i64::from(power);
+    let significand = if drop <= 0 {
+        // At most 24 bits after the shift, by the choice of `unit`.
+        (magnitude << (-drop) as u32) as u32
+    } else if drop >= 128 {
+        // Wholly below half the smallest step.
+        0
+    } else {
+        let kept = magnitude >> drop as u32;
+        let dropped = magnitude - (kept << drop as u32);
+        let half = 1u128 << (drop as u32 - 1);
+        let up = dropped > half || (dropped == half && kept & 1 == 1);
+        kept as u32 + u32::from(up)
+    };
+    let bits = (((unit + 149) as u32) << 23) + significand;
+    if bits >= INFINITY {
+        return sign | INFINITY;
+    }
+    sign | bits
+}
+
 /// A q4 matrix times `input` under `scheme`, both as binary32 bit patterns:
 /// one output bit pattern per row.
+///
+/// A row is the sum over its units of `sum * scale * 2^-power`, exactly,
+/// rounded once. Its terms are whole numbers times powers of two, so shifted
+/// to the row's lowest power they are whole numbers, and their sum has one
+/// value whatever holds it. Where every shifted term and the carries of adding
+/// them fit an `i64`, the row is added there and rounded by [`round_whole`];
+/// a row whose powers lie further apart is placed in the wide register as
+/// before. The bits are the same either way
+/// ([`q4_product_reference`] in the tests).
 pub fn q4_product_with(
     input: &[u32],
     matrix: &Q4Matrix<'_>,
     scheme: Scheme,
 ) -> Result<Vec<u32>, ExactError> {
     let activations = quantise_with(input, scheme)?;
-    let sums = q4_unit_sums(&activations, matrix)?;
+    matrix.check(activations.codes.len())?;
+    let unit = matrix.block.min(activations.group);
+    let units = matrix.columns.div_ceil(unit);
+    let blocks = matrix.blocks();
+    let carry = i64::from(bits_of(units as u128));
+    let places = Places::of(&activations);
+    let mut sums = vec![0i32; units];
+    // A unit's sum is below 2^27 in size and a scale's whole number below
+    // 2^24, so each product is below 2^51 and is held in an `i64`.
+    let mut terms = vec![(0i64, 0i32); units];
+    (0..matrix.rows)
+        .map(|row| {
+            unit_sums_row(&activations, &places, matrix, row, &mut sums);
+            // The lowest power among the terms that are not zero, and the
+            // highest power any of their bits reaches.
+            let mut lowest = i64::MAX;
+            let mut highest = i64::MIN;
+            for (u, term) in terms.iter_mut().enumerate() {
+                let (whole, exponent) = matrix
+                    .scales
+                    .narrow_at(row * blocks + u * unit / matrix.block)?;
+                let product = i64::from(sums[u]) * i64::from(whole);
+                let power = exponent - activations.exponent_at(u * unit);
+                *term = (product, power);
+                if product != 0 {
+                    let bits = i64::from(64 - product.unsigned_abs().leading_zeros());
+                    lowest = lowest.min(i64::from(power));
+                    highest = highest.max(i64::from(power) + bits);
+                }
+            }
+            if lowest == i64::MAX {
+                return Ok(0);
+            }
+            // Every shifted term has at most `highest - lowest` bits, and
+            // adding `units` of them at most `carry` more.
+            let narrow = highest - lowest + carry <= NARROW_BITS;
+            let lowest = lowest as i32;
+            if narrow {
+                let total: i64 = terms
+                    .iter()
+                    .filter(|&&(product, _)| product != 0)
+                    .map(|&(product, power)| product << (power - lowest) as u32)
+                    .sum();
+                Ok(round_whole(i128::from(total), lowest))
+            } else {
+                let wide: Vec<(i128, i32)> = terms
+                    .iter()
+                    .map(|&(product, power)| (i128::from(product), power))
+                    .collect();
+                Ok(round_to_binary32(&place_terms(&wide)))
+            }
+        })
+        .collect()
+}
+
+/// The q4 product as it was first written, every row through
+/// [`place_terms`] and the wide register: what [`q4_product_with`] is checked
+/// equal to.
+#[cfg(test)]
+fn q4_product_reference(
+    input: &[u32],
+    matrix: &Q4Matrix<'_>,
+    scheme: Scheme,
+) -> Result<Vec<u32>, ExactError> {
+    let activations = quantise_with(input, scheme)?;
+    let sums = q4_unit_sums_reference(&activations, matrix)?;
     let unit = matrix.block.min(activations.group);
     let units = matrix.columns.div_ceil(unit);
     let blocks = matrix.blocks();
@@ -1322,10 +1581,138 @@ pub fn q4_product_with(
         .collect()
 }
 
+/// A group of half weights times its input codes, exactly, in units of
+/// `2^-24`: every finite half is a whole number of them below `2^40`, a code
+/// is sixteen bits, and a group has at most 32, so the sum stays below `2^60`
+/// in an `i64`. Each half is read without a branch: its hidden one is there
+/// unless its exponent field is 0, and its sign is applied by the two's
+/// complement identity. `None` when a half is an infinity or a NaN.
+fn half_group(bytes: &[u8], codes: &[i16]) -> Option<i64> {
+    let mut part: i64 = 0;
+    let mut not_finite = false;
+    for (pair, &code) in bytes.chunks_exact(2).zip(codes) {
+        let bits = u16::from_le_bytes([pair[0], pair[1]]);
+        let biased = (bits >> 10) & 0x1f;
+        not_finite |= biased == 31;
+        let hidden = i64::from(biased != 0) << 10;
+        let magnitude = (i64::from(bits & 0x3ff) | hidden) << (biased.max(1) - 1);
+        let sign = -i64::from(bits >> 15);
+        part += i64::from(code) * ((magnitude ^ sign) - sign);
+    }
+    (!not_finite).then_some(part)
+}
+
 /// `input` times a dense weight matrix under `scheme`, as [`dense_product`]
 /// with the input on the scheme's integers: each input group's products are
 /// summed exactly and the groups placed at their own powers.
+///
+/// A row of halves stored output-major, as an embedding table is and as the
+/// head reads it, is taken a group at a time by [`half_group`]; its group
+/// sums, shifted to the row's lowest power, are whole numbers, added in one
+/// `i128` when they and their carries fit it and rounded by
+/// [`round_whole`]. A row whose powers lie further apart, and every other
+/// format and layout, is placed in the wide register as before. The bits are
+/// the same either way ([`dense_product_reference`] in the tests).
 pub fn dense_product_with(
+    input: &[u32],
+    weights: Dense<'_>,
+    layout: DenseLayout,
+    columns: usize,
+    rows: usize,
+    scheme: Scheme,
+) -> Result<Vec<u32>, ExactError> {
+    let activations = quantise_with(input, scheme)?;
+    let (length, width) = weights.bytes();
+    if input.len() != columns
+        || Some(length) != columns.checked_mul(rows).and_then(|n| n.checked_mul(width))
+    {
+        return Err(ExactError::LengthMismatch);
+    }
+    let place = |n: usize, k: usize| match layout {
+        DenseLayout::InputMajor => k * rows + n,
+        DenseLayout::OutputMajor => n * columns + k,
+    };
+    // Sixteen-bit codes times a half below 2^40 are below 2^55; 32 of them
+    // stay below 2^60, inside i64.
+    let chunk = ACTIVATION_GROUP.min(activations.group).max(1);
+    let groups = columns.div_ceil(chunk);
+    let carry = i64::from(bits_of(groups as u128));
+    let mut sums = vec![(0i64, 0i32); groups];
+    (0..rows)
+        .map(|n| {
+            if let (Dense::F16(bytes), DenseLayout::OutputMajor) = (weights, layout) {
+                let row = &bytes[2 * n * columns..2 * (n + 1) * columns];
+                // The lowest power among the groups that are not zero, and
+                // the highest power any of their bits reaches.
+                let mut lowest = i64::MAX;
+                let mut highest = i64::MIN;
+                for (g, sum) in sums.iter_mut().enumerate() {
+                    let start = g * chunk;
+                    let end = (start + chunk).min(columns);
+                    let part = half_group(&row[2 * start..2 * end], &activations.codes[start..end])
+                        .ok_or(ExactError::ScaleNotFinite)?;
+                    let power = HALF_UNIT - activations.exponent_at(start);
+                    *sum = (part, power);
+                    if part != 0 {
+                        let bits = i64::from(64 - part.unsigned_abs().leading_zeros());
+                        lowest = lowest.min(i64::from(power));
+                        highest = highest.max(i64::from(power) + bits);
+                    }
+                }
+                if lowest == i64::MAX {
+                    return Ok(0);
+                }
+                if highest - lowest + carry <= WHOLE_BITS {
+                    let lowest = lowest as i32;
+                    let total: i128 = sums
+                        .iter()
+                        .filter(|&&(part, _)| part != 0)
+                        .map(|&(part, power)| i128::from(part) << (power - lowest) as u32)
+                        .sum();
+                    return Ok(round_whole(total, lowest));
+                }
+                let wide: Vec<(i128, i32)> = sums
+                    .iter()
+                    .map(|&(part, power)| (i128::from(part), power))
+                    .collect();
+                return Ok(round_to_binary32(&place_terms(&wide)));
+            }
+            let mut terms = Vec::with_capacity(groups);
+            for start in (0..columns).step_by(chunk) {
+                let shift = -activations.exponent_at(start);
+                let end = (start + chunk).min(columns);
+                match weights {
+                    Dense::F16(bytes) => {
+                        let mut part: i64 = 0;
+                        for k in start..end {
+                            let b = 2 * place(n, k);
+                            let w = half_fixed(u16::from_le_bytes([bytes[b], bytes[b + 1]]))
+                                .ok_or(ExactError::ScaleNotFinite)?;
+                            part += i64::from(activations.codes[k]) * w;
+                        }
+                        terms.push((i128::from(part), HALF_UNIT + shift));
+                    }
+                    _ => {
+                        for k in start..end {
+                            let w = weights.at(place(n, k))?;
+                            terms.push((
+                                i128::from(activations.codes[k]) * w.mantissa,
+                                w.exponent + shift,
+                            ));
+                        }
+                    }
+                }
+            }
+            Ok(round_to_binary32(&place_terms(&terms)))
+        })
+        .collect()
+}
+
+/// The dense product as it was first written, every row through
+/// [`place_terms`] and the wide register: what [`dense_product_with`] is
+/// checked equal to.
+#[cfg(test)]
+fn dense_product_reference(
     input: &[u32],
     weights: Dense<'_>,
     layout: DenseLayout,
@@ -2303,5 +2690,438 @@ pub fn gelu(x: i64) -> i64 {
         -rounded
     } else {
         rounded
+    }
+}
+
+#[cfg(test)]
+mod narrow_tests {
+    //! The narrow q4 product against the product as it was first written: the
+    //! same unit sums and the same bits for every row, on matrices of every
+    //! block, with and without zero points, half and binary32 scales, whole
+    //! and ragged widths, both groupings, and rows whose powers lie too far
+    //! apart for the narrow form.
+    use super::*;
+
+    /// A fixed sequence of words: the cases are the same on every run.
+    struct Words(u64);
+
+    impl Words {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn below(&mut self, bound: u64) -> u64 {
+            self.next() % bound
+        }
+    }
+
+    /// A finite binary32 pattern with its exponent field within `spread` of
+    /// `middle`.
+    fn binary32(words: &mut Words, middle: u32, spread: u32) -> u32 {
+        let low = middle.saturating_sub(spread);
+        let exponent = low + words.below(2 * u64::from(spread) + 1) as u32;
+        let sign = (words.below(2) as u32) << 31;
+        sign | (exponent.min(254) << 23) | (words.next() as u32 & 0x7f_ffff)
+    }
+
+    /// A finite half pattern with its exponent field within `spread` of 15.
+    fn half(words: &mut Words, spread: u32) -> u16 {
+        let spread = spread.min(15);
+        let exponent = 15 - spread + words.below(2 * u64::from(spread) + 1) as u32;
+        let sign = (words.below(2) as u16) << 15;
+        sign | ((exponent.min(30) as u16) << 10) | (words.next() as u16 & 0x3ff)
+    }
+
+    struct Case {
+        codes: Vec<u8>,
+        scales: Vec<u8>,
+        zeros: Option<Vec<u8>>,
+        halves: bool,
+        rows: usize,
+        columns: usize,
+        block: usize,
+        input: Vec<u32>,
+    }
+
+    impl Case {
+        fn matrix(&self) -> Q4Matrix<'_> {
+            Q4Matrix {
+                codes: &self.codes,
+                scales: if self.halves {
+                    Q4Scales::F16(&self.scales)
+                } else {
+                    Q4Scales::F32(&self.scales)
+                },
+                zeros: match &self.zeros {
+                    None => Q4Zeros::Eight,
+                    Some(bytes) => Q4Zeros::Packed(bytes),
+                },
+                rows: self.rows,
+                columns: self.columns,
+                block: self.block,
+            }
+        }
+    }
+
+    /// A matrix and an input. `scale_spread` and `input_spread` are how far
+    /// apart, in powers of two, the scales and the inputs may lie.
+    fn case(words: &mut Words, scale_spread: u32, input_spread: u32) -> Case {
+        let block = Q4_BLOCKS[words.below(Q4_BLOCKS.len() as u64) as usize];
+        let rows = 1 + words.below(6) as usize;
+        let columns = 1 + words.below(4 * block as u64 + 7) as usize;
+        let blocks = columns.div_ceil(block);
+        let halves = words.below(2) == 0;
+        let codes = (0..rows * blocks * block / 2)
+            .map(|_| words.next() as u8)
+            .collect();
+        let mut scales = Vec::new();
+        for _ in 0..rows * blocks {
+            if halves {
+                scales.extend(half(words, scale_spread).to_le_bytes());
+            } else {
+                scales.extend(binary32(words, 120, scale_spread).to_le_bytes());
+            }
+        }
+        let zeros = (words.below(2) == 0).then(|| {
+            (0..rows * blocks.div_ceil(2))
+                .map(|_| words.next() as u8)
+                .collect()
+        });
+        let input = (0..columns)
+            .map(|_| {
+                if words.below(11) == 0 {
+                    0
+                } else {
+                    binary32(words, 127, input_spread)
+                }
+            })
+            .collect();
+        Case {
+            codes,
+            scales,
+            zeros,
+            halves,
+            rows,
+            columns,
+            block,
+            input,
+        }
+    }
+
+    const SCHEMES: [Scheme; 2] = [
+        Scheme {
+            width: Width::Sixteen,
+            grouping: Grouping::Groups,
+        },
+        Scheme {
+            width: Width::Sixteen,
+            grouping: Grouping::Vector,
+        },
+    ];
+
+    #[test]
+    fn unit_sums_are_the_reference_sums() -> Result<(), ExactError> {
+        let mut words = Words(0x9e37_79b9_7f4a_7c15);
+        for _ in 0..400 {
+            let case = case(&mut words, 3, 6);
+            for scheme in SCHEMES {
+                let activations = quantise_with(&case.input, scheme)?;
+                assert_eq!(
+                    q4_unit_sums(&activations, &case.matrix())?,
+                    q4_unit_sums_reference(&activations, &case.matrix())?,
+                    "block {} columns {}",
+                    case.block,
+                    case.columns
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rows_are_the_reference_rows() -> Result<(), ExactError> {
+        let mut words = Words(0x2545_f491_4f6c_dd1d);
+        // Close powers, where every row is narrow; then powers far enough
+        // apart that rows leave the narrow form; then the whole binary32 range,
+        // where rows reach subnormals and infinity.
+        for (scale_spread, input_spread, cases) in [(3, 6, 600), (15, 40, 600), (110, 120, 600)] {
+            for _ in 0..cases {
+                let case = case(&mut words, scale_spread, input_spread);
+                for scheme in SCHEMES {
+                    assert_eq!(
+                        q4_product_with(&case.input, &case.matrix(), scheme)?,
+                        q4_product_reference(&case.input, &case.matrix(), scheme)?,
+                        "block {} columns {} spreads {scale_spread} {input_spread}",
+                        case.block,
+                        case.columns
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn narrow_rounding_is_the_register_rounding() {
+        let mut words = Words(0x0123_4567_89ab_cdef);
+        // Every power from below the smallest subnormal to past the largest
+        // finite value, with values of every length, ties included.
+        for power in -260..200 {
+            for _ in 0..400 {
+                let length = 1 + words.below(63) as u32;
+                let mut value = (words.next() >> (64 - length)) as i64;
+                if words.below(4) == 0 {
+                    // A one above a run of low zeros: an exact tie somewhere.
+                    let zeros = words.below(u64::from(length)) as u32;
+                    value = ((value >> zeros) | 1) << zeros;
+                }
+                if words.below(2) == 0 {
+                    value = -value;
+                }
+                assert_eq!(
+                    round_whole(i128::from(value), power),
+                    round_exact(i128::from(value), power),
+                    "{value} * 2^{power}"
+                );
+            }
+        }
+        assert_eq!(round_whole(0, 5), round_exact(0, 5));
+        assert_eq!(
+            round_whole(i128::from(i64::MIN + 1), 0),
+            round_exact(i128::from(i64::MIN + 1), 0)
+        );
+    }
+
+    /// Every half, and binary32 patterns across the range: the narrow read
+    /// of a scale is the [`Dyadic`] read of it, or both refuse it.
+    #[test]
+    fn narrow_scales_are_the_dyadic_scales() {
+        let mut words = Words(0xfeed_face_cafe_beef);
+        for half in 0..=u16::MAX {
+            let bytes = half.to_le_bytes();
+            let scales = Q4Scales::F16(&bytes);
+            assert_eq!(
+                scales.narrow_at(0).map(|(m, e)| (i128::from(m), e)),
+                scales.at(0).map(|d| (d.mantissa, d.exponent)),
+                "half {half:#06x}"
+            );
+        }
+        for _ in 0..2_000_000 {
+            let word = words.next() as u32;
+            let bytes = word.to_le_bytes();
+            let scales = Q4Scales::F32(&bytes);
+            assert_eq!(
+                scales.narrow_at(0).map(|(m, e)| (i128::from(m), e)),
+                scales.at(0).map(|d| (d.mantissa, d.exponent)),
+                "binary32 {word:#010x}"
+            );
+        }
+    }
+
+    /// A row whose two units lie 80 powers of two apart, which no `i64`
+    /// holds: it must take the wide form and still be the reference row.
+    #[test]
+    fn a_row_past_the_bound_is_the_reference_row() -> Result<(), ExactError> {
+        let scales: Vec<u8> = [0x7000_0000u32, 0x4800_0000]
+            .iter()
+            .flat_map(|s| s.to_le_bytes())
+            .collect();
+        let matrix = Q4Matrix {
+            codes: &[0xffu8; 32],
+            scales: Q4Scales::F32(&scales),
+            zeros: Q4Zeros::Eight,
+            rows: 1,
+            columns: 64,
+            block: 32,
+        };
+        let input = vec![0x3f80_0000u32; 64];
+        assert_eq!(
+            q4_product_with(&input, &matrix, SCHEMES[0])?,
+            q4_product_reference(&input, &matrix, SCHEMES[0])?
+        );
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod dense_tests {
+    //! The narrow dense product against the product as it was first written:
+    //! the same bits for every row, in every format and both layouts, under
+    //! both groupings, on close and far powers, and the same refusal of a
+    //! weight that is not finite.
+    use super::*;
+
+    struct Words(u64);
+
+    impl Words {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn below(&mut self, bound: u64) -> u64 {
+            self.next() % bound
+        }
+    }
+
+    /// A finite half with its exponent field within `spread` of 12, zeros
+    /// and subnormals among them.
+    fn half(words: &mut Words, spread: u32) -> u16 {
+        if words.below(13) == 0 {
+            return (words.below(2) as u16) << 15;
+        }
+        let spread = spread.min(12);
+        let exponent = 12 - spread + words.below(2 * u64::from(spread) + 1) as u32;
+        ((words.below(2) as u16) << 15)
+            | ((exponent.min(30) as u16) << 10)
+            | (words.next() as u16 & 0x3ff)
+    }
+
+    fn binary32(words: &mut Words, middle: u32, spread: u32) -> u32 {
+        let exponent =
+            middle.saturating_sub(spread) + words.below(2 * u64::from(spread) + 1) as u32;
+        ((words.below(2) as u32) << 31)
+            | (exponent.min(254) << 23)
+            | (words.next() as u32 & 0x7f_ffff)
+    }
+
+    const SCHEMES: [Scheme; 2] = [
+        Scheme {
+            width: Width::Sixteen,
+            grouping: Grouping::Groups,
+        },
+        Scheme {
+            width: Width::Sixteen,
+            grouping: Grouping::Vector,
+        },
+    ];
+
+    #[test]
+    fn dense_rows_are_the_reference_rows() {
+        let mut words = Words(0x6a09_e667_f3bc_c908);
+        for (weight_spread, input_spread, cases) in [(3, 5, 500), (12, 40, 500), (12, 120, 500)] {
+            for _ in 0..cases {
+                let columns = 1 + words.below(150) as usize;
+                let rows = 1 + words.below(5) as usize;
+                let format = words.below(3);
+                let mut bytes = Vec::new();
+                for _ in 0..rows * columns {
+                    match format {
+                        0 => bytes.extend(half(&mut words, weight_spread).to_le_bytes()),
+                        1 => bytes.extend(binary32(&mut words, 120, weight_spread).to_le_bytes()),
+                        _ => bytes.extend(
+                            (binary32(&mut words, 120, weight_spread) >> 16).to_le_bytes()[..2]
+                                .iter(),
+                        ),
+                    }
+                }
+                let weights = match format {
+                    0 => Dense::F16(&bytes),
+                    1 => Dense::F32(&bytes),
+                    _ => Dense::Bf16(&bytes),
+                };
+                let input: Vec<u32> = (0..columns)
+                    .map(|_| {
+                        if words.below(9) == 0 {
+                            0
+                        } else {
+                            binary32(&mut words, 127, input_spread)
+                        }
+                    })
+                    .collect();
+                for layout in [DenseLayout::OutputMajor, DenseLayout::InputMajor] {
+                    for scheme in SCHEMES {
+                        assert_eq!(
+                            dense_product_with(&input, weights, layout, columns, rows, scheme),
+                            dense_product_reference(&input, weights, layout, columns, rows, scheme),
+                            "format {format} {layout:?} columns {columns} spreads {weight_spread} {input_spread}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Every half: the branchless read is `half_fixed`'s, and both refuse
+    /// the same halves.
+    #[test]
+    fn a_group_reads_every_half_as_half_fixed() {
+        for bits in 0..=u16::MAX {
+            let bytes = bits.to_le_bytes();
+            for code in [1i16, -1, 32767, -32767, 0] {
+                assert_eq!(
+                    half_group(&bytes, &[code]),
+                    half_fixed(bits).map(|w| i64::from(code) * w),
+                    "half {bits:#06x} code {code}"
+                );
+            }
+        }
+    }
+
+    /// An infinity or a NaN among a row's halves is refused as before, in
+    /// whichever group it lies.
+    #[test]
+    fn a_half_that_is_not_finite_is_refused() {
+        let columns = 70;
+        let input = vec![0x3f80_0000u32; columns];
+        for at in [0, 31, 32, 69] {
+            for bad in [0x7c00u16, 0xfc00, 0x7e01] {
+                let mut bytes = vec![0u8; 2 * columns * 2];
+                bytes[2 * (columns + at)..2 * (columns + at) + 2]
+                    .copy_from_slice(&bad.to_le_bytes());
+                for scheme in SCHEMES {
+                    let got = dense_product_with(
+                        &input,
+                        Dense::F16(&bytes),
+                        DenseLayout::OutputMajor,
+                        columns,
+                        2,
+                        scheme,
+                    );
+                    assert_eq!(got, Err(ExactError::ScaleNotFinite));
+                    assert_eq!(
+                        got,
+                        dense_product_reference(
+                            &input,
+                            Dense::F16(&bytes),
+                            DenseLayout::OutputMajor,
+                            columns,
+                            2,
+                            scheme
+                        )
+                    );
+                }
+            }
+        }
+    }
+
+    /// The direct rounding on totals wider than an `i64`.
+    #[test]
+    fn whole_rounding_is_the_register_rounding() {
+        let mut words = Words(0xbb67_ae85_84ca_a73b);
+        for power in -280..120 {
+            for _ in 0..200 {
+                let length = 1 + words.below(126) as u32;
+                let wide = (u128::from(words.next()) << 64) | u128::from(words.next());
+                let mut value = (wide >> (128 - length)) as i128;
+                if words.below(4) == 0 {
+                    let zeros = words.below(u64::from(length)) as u32;
+                    value = ((value >> zeros) | 1) << zeros;
+                }
+                if words.below(2) == 0 {
+                    value = -value;
+                }
+                assert_eq!(
+                    round_whole(value, power),
+                    round_exact(value, power),
+                    "{value} * 2^{power}"
+                );
+            }
+        }
     }
 }
