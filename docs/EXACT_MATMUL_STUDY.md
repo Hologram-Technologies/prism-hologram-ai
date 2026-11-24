@@ -272,6 +272,37 @@ A fourth, reading a scale without normalising it, could not be told from noise. 
 
 What this says: the compiler's vectoriser does not turn a 16-byte unit into the handful of `i32x4.dot_i16x8_s` instructions it could be, and no arrangement of safe scalar source changed that. The 7.4 measured earlier came from a loop over weights already unpacked to bytes with no per-unit work around it. Reaching it needs the kernel written with WebAssembly's SIMD operations by name, which `crates/exact` cannot hold as it stands (`#![forbid(unsafe_code)]`, and no equality test runs under WebAssembly), or generated, as row 13 plans. That is question 3 below, and it is where this prototype stops.
 
+### What Lean proves of it, and what it cannot yet
+
+Run on 2026-11-24 with the toolchain this repository pins: `lexlean 0.3.0` and Lean 4.32.1 in the SDK image of `prismpm.lock`, on a copy of `app/` inside the container.
+
+**Proved, for every input** (`app/src/Proofs/StageQ4Cut.lex.tex`, 19 theorems, `lexlean verify` answering `verified 11 modules`, `lexlean fmt --check` and `lexlean lock --check` clean):
+
+| Theorem | What it says |
+| --- | --- |
+| `q4_sum_pos_cut`, `q4_sum_neg_cut` | For every matrix, input, row, start `k` and lengths `early` and `later`: the stage's own `q4ProductSumPos` (and `Neg`) over `early + later` terms from `k` is its sum over the first `early` plus its sum over `later` terms from `k + early`. By induction, at no fixture |
+| `narrow_word_holds`, `whole_word_holds` | A total below 2^63 is itself modulo 2^64, and one below 2^127 is itself modulo 2^128: a word that is wide enough holds the sum unchanged |
+
+The cut theorems are the statement the plan promises and `app/src/Proofs` did not hold: a row's exact sum is the same however its range is cut. Applied repeatedly they give the sum by units of 32, by tiles, or by the row slices the helpers take (EN-92, which is tested and not proved). A planted defect, the later part started one term late, is rejected by Lean with the goal left unsolved.
+
+How it is proved matters for whoever extends it. In this LexLean a `simplify` proof is `simp only` over the names it lists and nothing else, so a recursion that steps its start by `k + 1` and a claim that speaks of `k + early` do not meet without help. Two intermediate sums defined by recursion on `early` (the early terms then the later sum, and the later sum reached by stepping past the early part) carry the argument in three inductions, each using one small rewriting lemma proved by `linear_arithmetic`. The rule that turns `k + (a + 1)` into `(k + 1) + a` loops, because Lean reads `k + 1` as `k + (0 + 1)`; the proof uses the opposite direction and keeps it out of the induction that unfolds the sum.
+
+**Not provable with this prover, measured:**
+
+| Tried | Lean's answer |
+| --- | --- |
+| `(a + b) · c = a · c + b · c` by `simplify`, by `linear_arithmetic`, and by induction on `c` | unsolved: `LexLeanRuntime.multiply` of two variables is opaque to `simp only`, and `omega` treats each product as an unrelated atom |
+| `(a · b) · c = a · (b · c)` | unsolved, the same way |
+
+This is the limit KN-72 recorded. It decides what remains tested:
+
+- A unit's scale taken out of its sum, Σ c·(n − z)·s = (Σ c·(n − z))·s. This is what lets the engine add a unit's 32 products before multiplying by the scale once.
+- The common power of two taken out before the rounding, RNE(m · 2^a at power k) = RNE(m at power k + a). This is what lets a row be added at its lowest power and rounded from a short word.
+
+Both are true and both are what the prototype's equality tests exercise, but neither can be a theorem here until LexLean can reason about a product of two variables, or the stage is restated so that the factor is applied by a definition Lean can unfold, as `Engine.Word::mulB` does for the scale product.
+
+Not done: the module is not registered. It has no ID in `model/ids.toml`, no scenario and no pinned test, and `site/app.json` does not name its theorems as EN-14 requires; `just vv` was not run. The 89 kernel tests pass with the module present.
+
 Not measured: the page itself, since a changed engine is refused by decision 80 until the kernel seals its address, and resealing needs the SDK image; WebGPU; more than one thread; a longer context, where attention grows. The per-stage profile could not be taken: `profile.mjs` against the published page stalled twice in headless Chrome after the model had downloaded.
 
 ### What must be proved, and what is only tested
@@ -284,7 +315,7 @@ Not measured: the page itself, since a changed engine is refused by decision 80 
 | A row outside the bound takes the wide form | Tested, with a planted row that spreads by 21 |
 | Fast path equal to the definition, bit for bit, on real models | The equality harness that exists (rows 2 and 3) |
 
-A proof here is cheaper than it looks because the claim is about integers: no rounding enters until the single encode.
+A proof here is cheaper than it looks because the claim is about integers: no rounding enters until the single encode. That was the expectation when this table was written. What the prover then accepted and refused is under "What Lean proves of it, and what it cannot yet": the regrouping is proved, and the two steps that take a factor out of a sum are not provable with this LexLean.
 
 ### Order of work
 
