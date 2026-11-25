@@ -172,8 +172,10 @@ engine-build out:
       echo "engine-build: $(uname -m) host, cargo told the host is x86_64-unknown-linux-gnu ($ENGINE_REAL_RUSTC)"
     fi
     # rustc applies the last prefix that matches, so the registry comes last:
-    # a cargo home inside the workspace still maps to /registry.
-    export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$PWD=/workspace"$'\x1f'"--remap-path-prefix=$registry=/registry"
+    # a cargo home inside the workspace still maps to /registry. The engine
+    # requires WebAssembly SIMD (EN-124): the exact products' inner loops are
+    # written with its operations, and the compiler vectorises the rest.
+    export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$PWD=/workspace"$'\x1f'"--remap-path-prefix=$registry=/registry"$'\x1f'"-Ctarget-feature=+simd128"
     export SOURCE_DATE_EPOCH=0
     cargo build --release --locked --target wasm32-unknown-unknown -p hologram-ai-wasm
     cp "$target/wasm32-unknown-unknown/release/hologram_ai_wasm.wasm" "{{out}}"

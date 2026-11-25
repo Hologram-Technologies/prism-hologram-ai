@@ -939,3 +939,10 @@ Feature: engine
     When engine_en_123 runs each prompt and sixteen tokens twice, once by step and greedy and once by pick_with over the model's head_screen
     Then every token pick_with gives is greedy's of the step's logits, and the two sessions are the same after every token
     And the three families whose head is halves are screened, the binary32 head of qwen3-q4 has no screen and takes every row, and the crate's screen_tests hold the first largest row among the candidates on rows that differ, nearly tie and tie
+
+  @EN-124 @build
+  Scenario: The engine requires WebAssembly SIMD: engine-build compiles hologram-ai-wasm with simd128, and crates/exact's q4 unit sums take a whole row of 32-wide units with no zero points in one call that multiplies each unit's sixteen bytes against its four code vectors by i32x4.dot_i16x8_s, built once for the input, and other units sixteen bytes at a time the same way, with the zero point taken out of the sum by the unit's code total; a row's scales are read in one pass and each unit's power and block found once for the matrix. Written with WebAssembly's SIMD functions by name and no unsafe code, and checked equal to the product as first written by the crate's tests compiled to wasm32 with simd128 and run in Node, as well as natively
+    Given the Justfile's engine-build and crates/exact's row_of_thirty_twos and sixteens, written with WebAssembly's SIMD functions by name
+    When engine_en_124 builds the module the page loads, holds 4-bit slices in it by slices_hold and multiplies them by slices_run in Node, and multiplies the same slices natively, where no SIMD function is compiled
+    Then every row the module gives is the bit pattern the native crate gives, for whole rows of 32-wide units, packed zero points, blocks of 16, 64 and 256, ragged widths, and half and binary32 scales
+    And engine-build passes -Ctarget-feature=+simd128 to the module's build
