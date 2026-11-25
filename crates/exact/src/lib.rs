@@ -1759,60 +1759,73 @@ pub fn q4_product_with(
     let carry = i64::from(bits_of(units as u128));
     let places = Places::of(&activations, unit, matrix.block);
     let mut sums = vec![0i32; units];
-    // A unit's sum is below 2^27 in size and a scale's whole number below
-    // 2^24, so each product is below 2^51 and is held in an `i64`.
-    let mut terms = vec![(0i64, 0i32); units];
-    let (mut wholes, mut scale_powers) = (vec![0i32; units], vec![0i32; units]);
+    // Per unit: its scale's whole number, then the power its term is worth.
+    let (mut wholes, mut powers) = (vec![0i32; units], vec![0i32; units]);
     // A unit is a block when the blocks are no wider than the input's groups,
     // and a row's scales are then read in one pass.
     let unit_is_block = unit == matrix.block;
+    // A row's products gathered by power, kept from row to row.
+    let mut buckets: Vec<i64> = Vec::new();
     (0..matrix.rows)
         .map(|row| {
             unit_sums_row(&activations, &places, matrix, row, &mut sums);
-            // The lowest power among the terms that are not zero, and the
-            // highest power any of their bits reaches.
-            let mut lowest = i64::MAX;
-            let mut highest = i64::MIN;
             if unit_is_block {
                 matrix
                     .scales
-                    .row_at(row * blocks, &mut wholes, &mut scale_powers)?;
-            }
-            for (u, term) in terms.iter_mut().enumerate() {
-                let (whole, exponent) = if unit_is_block {
-                    (wholes[u], scale_powers[u])
-                } else {
-                    matrix.scales.narrow_at(row * blocks + places.blocks[u])?
-                };
-                let product = i64::from(sums[u]) * i64::from(whole);
-                let power = exponent - places.powers[u];
-                *term = (product, power);
-                if product != 0 {
-                    let bits = i64::from(64 - product.unsigned_abs().leading_zeros());
-                    lowest = lowest.min(i64::from(power));
-                    highest = highest.max(i64::from(power) + bits);
+                    .row_at(row * blocks, &mut wholes, &mut powers)?;
+            } else {
+                for u in 0..units {
+                    (wholes[u], powers[u]) =
+                        matrix.scales.narrow_at(row * blocks + places.blocks[u])?;
                 }
             }
-            if lowest == i64::MAX {
+            let (mut lowest, mut highest) = (i32::MAX, i32::MIN);
+            for (power, input) in powers.iter_mut().zip(&places.powers) {
+                *power -= *input;
+                lowest = lowest.min(*power);
+                highest = highest.max(*power);
+            }
+            if lowest == i32::MAX {
                 return Ok(0);
             }
-            // Every shifted term has at most `highest - lowest` bits, and
-            // adding `units` of them at most `carry` more.
-            let narrow = highest - lowest + carry <= NARROW_BITS;
-            let lowest = lowest as i32;
-            if narrow {
-                let total: i64 = terms
-                    .iter()
-                    .filter(|&&(product, _)| product != 0)
-                    .map(|&(product, power)| product << (power - lowest) as u32)
-                    .sum();
-                Ok(round_whole(i128::from(total), lowest))
+            // A unit's sum is below 2^27 in size and a scale's whole number
+            // below 2^24, so a product is below 2^51, and the products of
+            // fewer than 2^11 units that share a power stay below 2^62 in one
+            // bucket. The buckets, highest first, are then folded by doubling:
+            // in an `i64` while the total is below 2^61, in an `i128` after,
+            // where a spread of at most 60 powers keeps it below 2^124.
+            let spread = (highest - lowest) as usize;
+            if spread <= 60 && carry <= 11 {
+                buckets.clear();
+                buckets.resize(spread + 1, 0);
+                for ((&sum, &whole), &power) in sums.iter().zip(&wholes).zip(&powers) {
+                    buckets[(power - lowest) as usize] += i64::from(sum) * i64::from(whole);
+                }
+                let mut narrow = 0i64;
+                let mut wide: Option<i128> = None;
+                for &bucket in buckets.iter().rev() {
+                    match wide.as_mut() {
+                        Some(total) => *total = *total + *total + i128::from(bucket),
+                        None if narrow.unsigned_abs() >> (NARROW_BITS - 1) == 0
+                            && bucket.unsigned_abs() >> NARROW_BITS == 0 =>
+                        {
+                            narrow = narrow + narrow + bucket;
+                        }
+                        None => {
+                            let total = i128::from(narrow);
+                            wide = Some(total + total + i128::from(bucket));
+                        }
+                    }
+                }
+                Ok(round_whole(wide.unwrap_or(i128::from(narrow)), lowest))
             } else {
-                let wide: Vec<(i128, i32)> = terms
+                let terms: Vec<(i128, i32)> = sums
                     .iter()
-                    .map(|&(product, power)| (i128::from(product), power))
+                    .zip(&wholes)
+                    .zip(&powers)
+                    .map(|((&sum, &whole), &power)| (i128::from(sum) * i128::from(whole), power))
                     .collect();
-                Ok(round_to_binary32(&place_terms(&wide)))
+                Ok(round_to_binary32(&place_terms(&terms)))
             }
         })
         .collect()
@@ -3051,9 +3064,27 @@ pub fn gelu(x: i64) -> i64 {
 /// power: the screen reads the input a group at a time.
 const SCREEN_GROUP: usize = ACTIVATION_GROUP;
 
-/// The bits a screened row's bounds may take in an `i128`, its sign aside,
-/// with one to spare: a row whose powers lie further apart is not screened.
-const SCREEN_BITS: i64 = 126;
+/// The bits a screened row's bounds may take in an `i64`, its sign aside,
+/// with one to spare: a head and an input that would need more are not
+/// screened, and every row is multiplied.
+const SCREEN_BITS: i64 = 62;
+
+/// One group of a screened row times its input codes. Thirty-two at a time
+/// so the compiler vectorises it; an 8-bit code times a sixteen-bit one is
+/// below 2^22, and thirty-two of them below 2^27.
+fn screen_dot(weights: &[i8], codes: &[i16]) -> i32 {
+    let (Ok(weights), Ok(codes)) = (
+        <&[i8; SCREEN_GROUP]>::try_from(weights),
+        <&[i16; SCREEN_GROUP]>::try_from(codes),
+    ) else {
+        return 0;
+    };
+    let mut sum = 0i32;
+    for (&weight, &code) in weights.iter().zip(codes) {
+        sum += i32::from(weight) * i32::from(code);
+    }
+    sum
+}
 
 /// A head of halves on 8-bit codes, for finding the largest logit without
 /// every row's exact product: per row and group of 32, a shift `t` and codes
@@ -3070,6 +3101,8 @@ pub struct HeadScreen {
     codes: Vec<i8>,
     shifts: Vec<u8>,
     columns: usize,
+    /// The largest shift of any group.
+    shift_most: u8,
 }
 
 impl HeadScreen {
@@ -3114,10 +3147,12 @@ impl HeadScreen {
                 };
             }
         }
+        let shift_most = shifts.iter().copied().max().unwrap_or(0);
         Some(Self {
             codes,
             shifts,
             columns,
+            shift_most,
         })
     }
 
@@ -3169,56 +3204,57 @@ impl HeadScreen {
         else {
             return Ok(None);
         };
-        // Each group's worth in units of the lowest power, as a shift. A
-        // screen sum is below 2^27, a shift `t` at most 34 and a size below
-        // 2^20, so 60 more bits and the carries of the groups stay inside.
-        let lifts: Vec<i64> = (0..groups)
-            .map(|g| i64::from(lowest) - i64::from(activations.exponents[g]))
+        // The groups that add something, each with the shift that lifts it to
+        // the lowest power.
+        let active: Vec<(usize, u32)> = (0..groups)
+            .filter(|&g| sizes[g] != 0)
+            .map(|g| (g, (lowest - activations.exponents[g]) as u32))
             .collect();
-        let carry = i64::from(bits_of(groups as u128));
-        if (0..groups).any(|g| sizes[g] != 0 && 27 + 34 + lifts[g] + carry > SCREEN_BITS) {
+        // A group's bounds before the lift: a screen sum below 2^27 at a shift
+        // of at most `shift_most`, less and plus a slack below half of it, so
+        // below 2^(28 + shift_most). Lifted and added over the groups, a row's
+        // bound needs `need` bits, which must fit an `i64`.
+        let lift_most = active.iter().map(|&(_, lift)| lift).max().unwrap_or(0);
+        let need = 28
+            + i64::from(self.shift_most)
+            + i64::from(lift_most)
+            + i64::from(bits_of(active.len() as u128));
+        if need > SCREEN_BITS {
             return Ok(None);
         }
         let rows = self.rows();
-        let mut lower = Vec::with_capacity(rows);
         let mut upper = Vec::with_capacity(rows);
+        let mut best = i64::MIN;
         for row in 0..rows {
             let codes = &self.codes[row * self.columns..(row + 1) * self.columns];
             let shifts = &self.shifts[row * groups..(row + 1) * groups];
-            let (mut low, mut high) = (0i128, 0i128);
-            for g in 0..groups {
-                if sizes[g] == 0 {
-                    continue;
-                }
-                let sum: i32 = codes[g * SCREEN_GROUP..(g + 1) * SCREEN_GROUP]
-                    .iter()
-                    .zip(&activations.codes[g * SCREEN_GROUP..(g + 1) * SCREEN_GROUP])
-                    .map(|(&weight, &code)| i32::from(weight) * i32::from(code))
-                    .sum();
+            let (mut low, mut high) = (0i64, 0i64);
+            for &(g, lift) in &active {
+                let at = g * SCREEN_GROUP;
+                let sum = screen_dot(
+                    &codes[at..at + SCREEN_GROUP],
+                    &activations.codes[at..at + SCREEN_GROUP],
+                );
                 let t = u32::from(shifts[g]);
-                let value = (i128::from(sum) << t) << lifts[g] as u32;
-                let slack = if t == 0 {
-                    0
-                } else {
-                    (i128::from(sizes[g]) << (t - 1)) << lifts[g] as u32
-                };
-                low += value - slack;
-                high += value + slack;
+                let value = i64::from(sum) << t;
+                let slack = if t == 0 { 0 } else { sizes[g] << (t - 1) };
+                low += (value - slack) << lift;
+                high += (value + slack) << lift;
             }
-            lower.push(low);
+            best = best.max(low);
             upper.push(high);
         }
-        let Some(&best) = lower.iter().max() else {
+        if rows == 0 {
             return Ok(None);
-        };
+        }
         // Below binary32's normal range a step is not a part of the value;
         // such a head is not screened. Bit `b` of the bound is worth
         // 2^(b - 24 - lowest).
-        let top = i64::from(bits_of(best.unsigned_abs())) - 1 - 24 - i64::from(lowest);
+        let top = i64::from(bits_of(u128::from(best.unsigned_abs()))) - 1 - 24 - i64::from(lowest);
         if best == 0 || top < -100 {
             return Ok(None);
         }
-        let floor = best - ((best.unsigned_abs() >> 22) as i128) - 1;
+        let floor = best - ((best.unsigned_abs() >> 22) as i64) - 1;
         Ok(Some((0..rows).filter(|&row| upper[row] >= floor).collect()))
     }
 }
@@ -3892,6 +3928,10 @@ mod screen_tests {
             (1, 2, true, 300),
             (6, 30, false, 300),
             (99, 12, true, 4000),
+            // Large halves and inputs whose powers lie far apart, on rows
+            // that nearly tie: past what an `i64` holds, every row is
+            // multiplied.
+            (12, 40, true, 1000),
         ] {
             for _ in 0..cases {
                 let columns = SCREEN_GROUP * (1 + words.below(4) as usize);
