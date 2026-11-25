@@ -13098,8 +13098,9 @@ fn engine_en_123() {
     let source = std::fs::read_to_string(root().join("crates/exact/src/lib.rs"))
         .expect("crates/exact's source");
     for needle in [
-        "const SCREEN_BITS: i64 = 126;",
-        "let floor = best - ((best.unsigned_abs() >> 22) as i128) - 1;",
+        "const SCREEN_BITS: i64 = 62;",
+        "let floor = best - ((best.unsigned_abs() >> 22) as i64) - 1;",
+        "if need > SCREEN_BITS {",
         "fn every_code_is_within_half_a_step_of_its_half()",
         "fn the_first_largest_row_is_always_a_candidate()",
         "fn what_cannot_be_screened_is_left_to_the_exact_product()",

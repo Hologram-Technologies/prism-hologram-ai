@@ -3430,3 +3430,26 @@ Planted on 2026-11-24:
 | none | passed |
 
 The first two pass every native test, since no SIMD function is compiled there: only a run of the module catches them. The scaffolded test failed first with `EN-124 is registered and not built`. As with EN-122 and EN-123, the kernel was written before the ID was registered.
+
+## EN-122 and EN-123 revised: a row's products by power, and the screen in an `i64`
+
+A profile of the page's module on Qwen3-0.6B after EN-124 put 31 % of a token in the q4 product's work around its sums, 15 % in the screen's bounds, 9 % in growing memory and 6 % in `i128` shifts, which WebAssembly calls out for.
+
+`q4_product_with` now gathers a row's products by power: each unit's product goes into the `i64` bucket of its power, and the buckets, highest first, are folded by doubling, in an `i64` while the total is below 2^61 and an `i128` after. A unit then costs one multiply and one add, with no count of its bits and no shift of its own. A product is below 2^51 and fewer than 2^11 units share a bucket, so a bucket stays below 2^62; a spread of at most 60 powers keeps the fold below 2^124. A row past that takes the wide register as before. The value is the same exact integer, so the bits are the same.
+
+`HeadScreen::candidates` holds a row's bounds in `i64`: a group's bounds before the lift are below 2^(28 + the largest shift), and a head and an input whose lifted bounds would need more than 62 bits are not screened and every row is multiplied. On Qwen3-0.6B no step of a 33-id prompt and 24 tokens needed more. It keeps one bound a row where it kept two, and multiplies a group thirty-two at a time so the compiler vectorises it. A version that took such rows in coarse units was written and removed: its rounding lies below the screen's margin, so no planted defect in it could be told from the correct code.
+
+Measured on 2026-11-24, wasm32 with `simd128`, Node 22, one thread, this machine at about two fifths load, three runs each alternating: a token in 0.30, 0.30 and 0.31 s against 0.36, 0.37 and 0.40 s before, the reference's first 12 ids every run. That is 3.3 tokens a second.
+
+Planted the same day:
+
+| Planted | Result |
+| --- | --- |
+| the buckets folded by tripling, not doubling | rejected: `narrow_tests::rows_are_the_reference_rows` |
+| a screened row's upper bound without its slack | rejected: `screen_tests::the_first_largest_row_is_always_a_candidate` |
+| `SCREEN_BITS` at 70 | passes the crate's tests, which reach no head between 62 and 70 bits; rejected by `engine_en_123`, which pins it |
+| none | passed |
+
+`engine_en_123` pins the screen's lines that changed: `const SCREEN_BITS: i64 = 62;`, the margin in an `i64`, and `if need > SCREEN_BITS {`.
+
+The module is 2,060,013 bytes by `just engine-build`, and the seal moves to `blake3:24ba067a…0345` (EN-90).
