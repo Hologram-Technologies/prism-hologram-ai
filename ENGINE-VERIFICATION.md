@@ -3357,3 +3357,45 @@ Planted on 2026-11-24:
 Planted in the crate's own tests the same day, each rejected by them: the row's bound at 200, ties away from even, the high nibble as the low, a hidden one given to subnormal halves, a half's sign dropped, a group's power off by one, a half that is not finite let through, `Sum`'s bound at 200, its shifts swapped, its held total dropped on the move to the register, the register's window one bit short, and its sticky bit ignored. One of these tests also caught a defect in the first rewrite of `round_to_binary32`: a value below the smallest subnormal has no bit at or above the last significand bit.
 
 The scaffolded test failed first with `EN-122 is registered and not built`. The implementation was written before the ID was registered, which is not R3's order.
+
+## EN-123, the greedy token without every logit
+
+The head is the embedding read as rows of logits: 151,936 rows of 1,024 halves on Qwen3-0.6B, a quarter of a token before EN-122 and about two fifths of one after it. Greedy decoding reads one thing from it, which row is largest.
+
+`HeadScreen` (crates/exact) holds a head of halves on 8-bit codes: per row and group of 32, a shift `t` and codes `q`, each half `h` in units of `2^-24` within half a step of its code, `|h - q * 2^t| <= 2^(t - 1)`, and exactly its code when `t` is 0. From an input's sixteen-bit codes and group powers, `candidates` gives every row a lower and an upper whole number, in units of the lowest power, that its exact value lies between: the screen's sum for a group times `2^t`, less and plus `2^(t - 1)` times the sum of the codes' sizes. It leaves out a row only when its upper bound is below the best lower bound by more than one part in `2^22` of it. Such a row's exact value is smaller by more than the one rounding can close, so its logit is strictly smaller and it is not the first largest. `pick_with` (cpu-decode) multiplies exactly only the rows left, by the head's own row products (EN-92), and picks among them in order as `greedy` does. Every number in it is a whole number; no float type is on the path.
+
+Why the margin is there: without it a row is left out as soon as its exact value is smaller, and a smaller exact value can round to the same logit. `greedy` then takes the earlier row, which may be the one left out. The crate's test reaches this with halves small enough that the screen holds them exactly and rows one unit apart.
+
+What takes every row as before: a head that is not halves, a width that is not whole groups of 32, a half that is not finite, a grouping other than groups of 32, an input of zeros, powers too far apart for an `i128`, and a best bound below binary32's normal range.
+
+What is checked. `screen_tests` in the crate: every code within half a step of its half; on 4,900 heads, rows that differ widely, rows that nearly tie and tie, inputs whose powers lie far apart, and halves the screen holds exactly, the row `greedy` picks from the exact product is always among the candidates and is the pick among their exact logits; and what cannot be screened answers `None`. `engine_en_123`: on forward-fixture.mjs's qwen3, qwen2, llama and qwen3-q4 models, each prompt and sixteen tokens run by `step` and `greedy` and by `pick_with`, every token equal and the two sessions equal after every token; the three heads of halves are screened and qwen3-q4's binary32 head is not.
+
+Not proved: that a row's exact value lies between the screen's bounds is the triangle inequality over products of two variables, which this LexLean cannot state a proof of (KN-113). It is argued above and tested.
+
+Not wired: `pick_with` is a function of the crate. The page's module does not call it, and the page's turns and the kernel's greedy check still read every logit (decisions 14 and 71). The module's bytes move all the same: `just engine-build` gives the same 2,068,676 bytes at another address, `blake3:8addd7fa…8097` where EN-122's was `f404950d…b4de`, so the seal moves with this change too (EN-90). A change to these crates that the module never calls is still a change to the module.
+
+Measured on 2026-11-24 on Qwen3-0.6B q4f16, wasm32 with no SIMD, one thread, Node 22, the "law" prompt and 24 tokens, the ids equal on every run and the first 12 the reference's. A harness holding the same screen with its bounds in f64, on a quiet machine: the head in 0.080 s against 0.381 and a token in 0.68 and 0.70 s against 1.00 and 1.00; 1 to 11 rows multiplied exactly a token. The crate's own `pick_with`, the same day with the machine at about half load from other work: a token in 1.34 to 1.40 s against 1.70 to 1.82 by `step` and `greedy`. The screen is 160 MB beside the 311 MB head and takes 0.6 to 0.9 s to build once.
+
+### The gate: `cargo test -p repo-conformance --test engine engine_en_123`
+
+Planted on 2026-11-24:
+
+| Planted | Result |
+| --- | --- |
+| the first candidate taken, not the largest among them (`rows.first()`) | rejected: `qwen3: pick_with is not greedy's token of the step's logits` |
+| the session's position not moved by a pick | rejected: `qwen3: the pick left another session` |
+| none | passed |
+
+Planted in the crate's `screen_tests` the same day:
+
+| Planted | Result |
+| --- | --- |
+| the margin dropped (`let floor = best;`) | rejected: the first largest row was left out |
+| a row left out when below the best lower bound plus one (`let floor = best + 1;`) | rejected: `row 1 holds the first largest logit and was left out: []` |
+| a group's slack divided by 64 | rejected: the first largest row was left out |
+| codes rounded down, not to the nearest | rejected: `every_code_is_within_half_a_step_of_its_half` |
+| none | passed |
+
+The first two of these passed before the test held halves the screen keeps exactly, so that case was added. A third defect tried against `engine_en_123`, a binary32 head given to the screen as halves, changed nothing: its bytes read as halves hold one that is not finite, and the screen is `None` either way.
+
+The scaffolded test failed first with `EN-123 is registered and not built`. As with EN-122, the implementation was written before the ID was registered.

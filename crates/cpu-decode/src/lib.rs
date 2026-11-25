@@ -23,8 +23,8 @@
 use std::collections::BTreeMap;
 
 use hologram_ai_exact::{
-    self as exact, Dense, DenseLayout, Dyadic, ExactError, Grouping, Q4Matrix, Q4Scales, Q4Zeros,
-    RopeScaling, Row, Scheme, Sum, Width,
+    self as exact, Dense, DenseLayout, Dyadic, ExactError, Grouping, HeadScreen, Q4Matrix,
+    Q4Scales, Q4Zeros, RopeScaling, Row, Scheme, Sum, Width,
 };
 use hologram_ai_onnx_preflight::stream::Node;
 
@@ -1526,6 +1526,57 @@ fn layer_through(
         session.probed = Some(x.clone());
     }
     Ok(x)
+}
+
+/// The head's screen (EN-123), built once for a model: `None` for a head
+/// the screen does not read, whose every row is then multiplied as before.
+#[must_use]
+pub fn head_screen(model: &Model<'_>) -> Option<HeadScreen> {
+    HeadScreen::of(model.embedding, model.dims.hidden)
+}
+
+/// [`step_with`]'s greedy token without its logits (EN-123): the token
+/// [`greedy`] picks from the step's logits, found from the exact logits of
+/// only the rows `screen` cannot rule out. With no screen, or where the
+/// screen cannot say, every row is multiplied and the pick is [`greedy`]'s.
+/// The session is left exactly as [`step_with`] leaves it.
+///
+/// Why the same token: a row the screen leaves out has an exact value below
+/// another row's by more than the one rounding can close, so its logit is
+/// strictly smaller; the first largest logit is therefore among the rows
+/// left, whose logits are the head's own rows of exact products (EN-92), and
+/// [`greedy`] over them in order picks it.
+///
+/// # Errors
+///
+/// As [`step_with`].
+pub fn pick_with(
+    model: &Model<'_>,
+    session: &mut Session,
+    token: u32,
+    screen: Option<&HeadScreen>,
+    products: &mut dyn Products,
+) -> Result<u32, DecodeError> {
+    let h = through(model, session, token, products)?;
+    let rows = match screen {
+        Some(screen) if screen.rows() == model.dims.vocab => screen.candidates(&h, SCHEME)?,
+        _ => None,
+    };
+    let picked = match rows {
+        Some(rows) => {
+            let mut logits = Vec::with_capacity(rows.len());
+            for &row in &rows {
+                logits.extend(model.slice(Product::Head, row..row + 1).product(&h)?);
+            }
+            greedy(&logits)
+                .and_then(|at| rows.get(at as usize).copied())
+                .and_then(|row| u32::try_from(row).ok())
+        }
+        None => greedy(&answered(model, products, Product::Head, &h)?),
+    };
+    let picked = picked.ok_or(DecodeError::Elsewhere)?;
+    session.position += 1;
+    Ok(picked)
 }
 
 /// The token id of the largest logit, the first on a tie, by the order of

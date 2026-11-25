@@ -13088,3 +13088,85 @@ fn engine_en_122() {
     }
     assert!(rows_checked >= 300, "{rows_checked} rows were evaluated");
 }
+
+/// `EN-123`: The greedy token is found without every logit: crates/exact's HeadScreen holds a head of halves on 8-bit codes, each half within half a step of its code, and gives from the input's sixteen-bit codes a lower and an upper whole number for every row; cpu-decode's pick_with multiplies exactly only the rows whose upper bound is not below the best lower bound by more than one part in 2^22, and picks among them as greedy does, so its token is greedy's of the step's logits and the session is the step's. A head the screen does not read, or an input it cannot bound within its words, takes every row as before. Checked on every fixture family against step and greedy, and in the crate against the exact product on rows that differ, nearly tie and tie; not proved in Lean
+#[test]
+fn engine_en_123() {
+    use hologram_ai_cpu_decode as decode;
+    // The crate's own tests are the gate for the screen's bounds; `just
+    // test` runs them. They must be there.
+    let source = std::fs::read_to_string(root().join("crates/exact/src/lib.rs"))
+        .expect("crates/exact's source");
+    for needle in [
+        "const SCREEN_BITS: i64 = 126;",
+        "let floor = best - ((best.unsigned_abs() >> 22) as i128) - 1;",
+        "fn every_code_is_within_half_a_step_of_its_half()",
+        "fn the_first_largest_row_is_always_a_candidate()",
+        "fn what_cannot_be_screened_is_left_to_the_exact_product()",
+    ] {
+        assert!(
+            source.contains(needle),
+            "crates/exact must keep the screen's bound or its test: {needle}"
+        );
+    }
+    for (family, halves) in [
+        ("qwen3", true),
+        ("qwen2", true),
+        ("llama", true),
+        ("qwen3-q4", false),
+    ] {
+        let fixture = en_49_fixture(family);
+        let (nodes, initializers) = en_49_graph(&fixture.graph);
+        let model =
+            decode::read(&nodes, &initializers, en_49_config(&fixture)).expect("the model reads");
+        let screen = decode::head_screen(&model);
+        assert_eq!(
+            screen.is_some(),
+            halves,
+            "{family}: a head of halves is screened and no other"
+        );
+        if let Some(screen) = &screen {
+            assert_eq!(screen.rows(), model.dims.vocab, "{family}: a row a token");
+        }
+        // The same tokens through both, the sessions compared after each.
+        let mut by_step = decode::Session::new(&model);
+        let mut by_pick = decode::Session::new(&model);
+        let mut token = fixture.prompt[0];
+        let mut fed = 1;
+        let mut picked = Vec::new();
+        for _ in 0..fixture.prompt.len() + 16 - 1 {
+            let logits = decode::step(&model, &mut by_step, token).expect("a step");
+            let greedy = decode::greedy(&logits).expect("a token");
+            let pick = decode::pick_with(
+                &model,
+                &mut by_pick,
+                token,
+                screen.as_ref(),
+                &mut decode::Whole,
+            )
+            .expect("a pick");
+            assert_eq!(
+                pick, greedy,
+                "{family}: pick_with is not greedy's token of the step's logits"
+            );
+            assert_eq!(by_pick, by_step, "{family}: the pick left another session");
+            token = if fed < fixture.prompt.len() {
+                fed += 1;
+                fixture.prompt[fed - 1]
+            } else {
+                picked.push(pick);
+                pick
+            };
+        }
+        assert_eq!(
+            picked,
+            fixture.expected[..picked.len()],
+            "{family}: the picks are not the float reference's tokens"
+        );
+        assert!(
+            picked.len() >= 15,
+            "{family}: {} tokens were picked",
+            picked.len()
+        );
+    }
+}
