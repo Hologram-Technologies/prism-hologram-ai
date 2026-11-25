@@ -1055,19 +1055,18 @@ fn with_model<T>(
 /// compiled once, not once for each call that reads the model.
 #[inline(never)]
 fn model_of(decode: &Decode, config: Config) -> Result<decode::Model<'_>, CallError> {
-    let initializers: BTreeMap<String, Initializer<'_>> = decode
-        .tensors
-        .iter()
-        .map(|(name, (data_type, bytes))| {
-            (
-                name.clone(),
-                Initializer {
-                    data_type: *data_type,
-                    bytes,
-                },
-            )
-        })
-        .collect();
+    // Inserted one at a time: collecting would compile a sort of the pairs
+    // into the page's module for entries that are already in order.
+    let mut initializers: BTreeMap<String, Initializer<'_>> = BTreeMap::new();
+    for (name, (data_type, bytes)) in &decode.tensors {
+        initializers.insert(
+            name.clone(),
+            Initializer {
+                data_type: *data_type,
+                bytes,
+            },
+        );
+    }
     let held = decode.held.unwrap_or(usize::MAX);
     decode::read_first(&decode.nodes, &initializers, config, held).map_err(CallError::Decode)
 }
