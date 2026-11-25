@@ -3069,6 +3069,106 @@ const SCREEN_GROUP: usize = ACTIVATION_GROUP;
 /// screened, and every row is multiplied.
 const SCREEN_BITS: i64 = 62;
 
+/// The lowest upper bound a row may have and still hold the first largest
+/// logit, given the best lower bound: below it by more than one part in
+/// 2^22, a row's exact value is smaller by more than the one rounding can
+/// close. It only rises with `best`.
+fn screen_floor(best: i64) -> i64 {
+    best - ((best.unsigned_abs() >> 22) as i64) - 1
+}
+
+/// What [`HeadScreen::part`] finds in a run of a head's rows: the power its
+/// bounds are counted in, the best lower bound among the rows, and each row
+/// whose upper bound reaches the floor that sets, with that bound.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScreenPart {
+    /// The power one unit of a bound is worth, less 24.
+    pub lowest: i32,
+    /// The best lower bound among the run's rows.
+    pub best: i64,
+    /// The rows that may hold the largest logit, and their upper bounds.
+    pub rows: Vec<(u32, i64)>,
+}
+
+impl ScreenPart {
+    /// The part as bytes: the power, the best bound, the count, then each
+    /// row and its bound, little-endian. A count of `u32::MAX` says there is
+    /// no part.
+    #[must_use]
+    pub fn to_bytes(part: Option<&Self>) -> Vec<u8> {
+        let mut out = Vec::new();
+        match part {
+            None => {
+                out.extend_from_slice(&0i32.to_le_bytes());
+                out.extend_from_slice(&0i64.to_le_bytes());
+                out.extend_from_slice(&u32::MAX.to_le_bytes());
+            }
+            Some(part) => {
+                out.extend_from_slice(&part.lowest.to_le_bytes());
+                out.extend_from_slice(&part.best.to_le_bytes());
+                out.extend_from_slice(&(part.rows.len() as u32).to_le_bytes());
+                for &(row, upper) in &part.rows {
+                    out.extend_from_slice(&row.to_le_bytes());
+                    out.extend_from_slice(&upper.to_le_bytes());
+                }
+            }
+        }
+        out
+    }
+
+    /// The part [`Self::to_bytes`] wrote at the start of `bytes`: `None`
+    /// where there is none, or the bytes do not hold all of it.
+    #[must_use]
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let word = |at: usize| bytes.get(at..at + 4).map(|w| [w[0], w[1], w[2], w[3]]);
+        let lowest = i32::from_le_bytes(word(0)?);
+        let best = i64::from_le_bytes(bytes.get(4..12)?.try_into().ok()?);
+        let count = u32::from_le_bytes(word(12)?);
+        if count == u32::MAX {
+            return None;
+        }
+        let rows = (0..count as usize)
+            .map(|i| {
+                let at = 16 + 12 * i;
+                Some((
+                    u32::from_le_bytes(word(at)?),
+                    i64::from_le_bytes(bytes.get(at + 4..at + 12)?.try_into().ok()?),
+                ))
+            })
+            .collect::<Option<Vec<(u32, i64)>>>()?;
+        Some(Self { lowest, best, rows })
+    }
+}
+
+/// The rows that may hold the largest logit, in order, from the parts a head
+/// was screened in: the rows of every part whose upper bound reaches the
+/// floor the best lower bound of all of them sets. `None` where the parts do
+/// not count in one power, the best bound is 0, or it lies below binary32's
+/// normal range, where a step is not a part of the value: then every row is
+/// multiplied.
+#[must_use]
+pub fn screen_finish(parts: &[ScreenPart]) -> Option<Vec<usize>> {
+    let lowest = parts.first()?.lowest;
+    if parts.iter().any(|part| part.lowest != lowest) {
+        return None;
+    }
+    let best = parts.iter().map(|part| part.best).max()?;
+    // Bit `b` of the bound is worth 2^(b - 24 - lowest).
+    let top = i64::from(bits_of(u128::from(best.unsigned_abs()))) - 1 - 24 - i64::from(lowest);
+    if best == 0 || top < -100 {
+        return None;
+    }
+    let floor = screen_floor(best);
+    let mut rows: Vec<usize> = parts
+        .iter()
+        .flat_map(|part| part.rows.iter())
+        .filter(|&&(_, upper)| upper >= floor)
+        .map(|&(row, _)| row as usize)
+        .collect();
+    rows.sort_unstable();
+    Some(rows)
+}
+
 /// One group of a screened row times its input codes. Thirty-two at a time
 /// so the compiler vectorises it; an 8-bit code times a sixteen-bit one is
 /// below 2^22, and thirty-two of them below 2^27.
@@ -3185,6 +3285,28 @@ impl HeadScreen {
         input: &[u32],
         scheme: Scheme,
     ) -> Result<Option<Vec<usize>>, ExactError> {
+        Ok(self
+            .part(input, scheme, 0)?
+            .and_then(|part| screen_finish(&[part])))
+    }
+
+    /// What the screen finds in its rows, numbered from `first`: their
+    /// best lower bound and every row whose upper bound reaches the floor
+    /// that bound sets. A head screened in runs of rows, each in its own
+    /// screen, gives [`screen_finish`] the candidates the whole head gives:
+    /// the floor only rises with a higher best, so a row one run leaves out
+    /// the whole head leaves out too. `None` where the screen cannot bound
+    /// the row in an `i64`, and every row is multiplied.
+    ///
+    /// # Errors
+    ///
+    /// [`ExactError::InputNotFinite`], as the exact product gives it.
+    pub fn part(
+        &self,
+        input: &[u32],
+        scheme: Scheme,
+        first: u32,
+    ) -> Result<Option<ScreenPart>, ExactError> {
         let activations = quantise_with(input, scheme)?;
         if activations.group != SCREEN_GROUP || activations.codes.len() != self.columns {
             return Ok(None);
@@ -3247,16 +3369,82 @@ impl HeadScreen {
         if rows == 0 {
             return Ok(None);
         }
-        // Below binary32's normal range a step is not a part of the value;
-        // such a head is not screened. Bit `b` of the bound is worth
-        // 2^(b - 24 - lowest).
-        let top = i64::from(bits_of(u128::from(best.unsigned_abs()))) - 1 - 24 - i64::from(lowest);
-        if best == 0 || top < -100 {
-            return Ok(None);
-        }
-        let floor = best - ((best.unsigned_abs() >> 22) as i64) - 1;
-        Ok(Some((0..rows).filter(|&row| upper[row] >= floor).collect()))
+        let floor = screen_floor(best);
+        Ok(Some(ScreenPart {
+            lowest,
+            best,
+            rows: (0..rows)
+                .filter(|&row| upper[row] >= floor)
+                .map(|row| (first + row as u32, upper[row]))
+                .collect(),
+        }))
     }
+}
+
+/// A binary32 bit pattern as a signed whole number and the power of two it is
+/// worth: the significand as stored, with its hidden bit and not made odd, so
+/// that values of one size share a power. `None` for an infinity or a NaN.
+#[must_use]
+pub fn binary32_parts(bits: u32) -> Option<(i64, i32)> {
+    let biased = (bits >> 23) & 0xff;
+    if biased == 0xff {
+        return None;
+    }
+    let magnitude = i64::from((bits & 0x7f_ffff) | (u32::from(biased != 0) << 23));
+    let power = biased.max(1) as i32 - 150;
+    Some((
+        if bits >> 31 == 1 {
+            -magnitude
+        } else {
+            magnitude
+        },
+        power,
+    ))
+}
+
+/// The most powers apart the products of [`sum_round`] may lie and be folded
+/// in an `i128`: buckets below 2^83 doubled 40 times stay below 2^124.
+const FOLD_SPREAD: i32 = 40;
+
+/// The binary32 bit pattern nearest the exact sum of `products[i] *
+/// 2^powers[i]`, ties to even: what [`Sum`] gives for the same terms.
+///
+/// Products of one power are added in one `i128` bucket, which fewer than
+/// 2^20 products below 2^63 keep below 2^83, and the buckets are folded once,
+/// highest first, by doubling: one add a product and one a power, where the
+/// register and [`Sum`] shift every term. Terms whose powers lie more than
+/// [`FOLD_SPREAD`] apart, or more of them, are added by [`Sum`]. `buckets` is
+/// the caller's, kept from call to call.
+pub fn sum_round(products: &[i64], powers: &[i32], buckets: &mut Vec<i128>) -> u32 {
+    let (mut lowest, mut highest) = (i32::MAX, i32::MIN);
+    for (&product, &power) in products.iter().zip(powers) {
+        if product != 0 {
+            lowest = lowest.min(power);
+            highest = highest.max(power);
+        }
+    }
+    if lowest == i32::MAX {
+        return 0;
+    }
+    if highest - lowest > FOLD_SPREAD || products.len() >= 1 << 20 {
+        let mut sum = Sum::new();
+        for (&product, &power) in products.iter().zip(powers) {
+            sum.add(i128::from(product), power);
+        }
+        return sum.round();
+    }
+    buckets.clear();
+    buckets.resize((highest - lowest) as usize + 1, 0);
+    for (&product, &power) in products.iter().zip(powers) {
+        if product != 0 {
+            buckets[(power - lowest) as usize] += i128::from(product);
+        }
+    }
+    let mut total = 0i128;
+    for &bucket in buckets.iter().rev() {
+        total = total + total + bucket;
+    }
+    round_whole(total, lowest)
 }
 
 #[cfg(test)]
@@ -4037,6 +4225,222 @@ mod screen_tests {
             screen.candidates(&[0x7f80_0000; SCREEN_GROUP], SCHEME),
             Err(ExactError::InputNotFinite)
         );
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod fold_tests {
+    //! [`sum_round`] against the register as first written, and
+    //! [`binary32_parts`] against [`Dyadic::from_binary32`].
+    use super::*;
+
+    struct Words(u64);
+
+    impl Words {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn below(&mut self, bound: u64) -> u64 {
+            self.next() % bound
+        }
+    }
+
+    #[test]
+    fn a_folded_sum_rounds_as_the_register_does() {
+        let mut words = Words(0x0f6d_2b30_8a13_c977);
+        let mut buckets = Vec::new();
+        // Products as a dot of two binary32 rows makes them, powers close and
+        // far, zeros among them, terms that cancel, and long rows.
+        for (bits, spread, cases) in [
+            (48, 12, 3000),
+            (55, 30, 3000),
+            (63, 80, 2000),
+            (20, 4, 2000),
+        ] {
+            for _ in 0..cases {
+                let count = 1 + words.below(if cases == 2000 && bits == 20 {
+                    3000
+                } else {
+                    200
+                }) as usize;
+                let middle = -200 + words.below(300) as i32;
+                let (mut products, mut powers): (Vec<i64>, Vec<i32>) = (Vec::new(), Vec::new());
+                for i in 0..count {
+                    let length = 1 + words.below(bits) as u32;
+                    let mut product = (words.next() >> (64 - length)) as i64;
+                    if length == 64 {
+                        product >>= 1;
+                    }
+                    if words.below(2) == 0 {
+                        product = -product;
+                    }
+                    if words.below(9) == 0 {
+                        product = 0;
+                    }
+                    let mut power = middle - spread as i32 / 2 + words.below(spread + 1) as i32;
+                    if i > 0 && words.below(11) == 0 {
+                        product = -products[i - 1];
+                        power = powers[i - 1];
+                    }
+                    products.push(product);
+                    powers.push(power);
+                }
+                let mut row = Row::ZERO;
+                for (&product, &power) in products.iter().zip(&powers) {
+                    row.add_scaled(product.unsigned_abs().into(), power, product < 0);
+                }
+                assert_eq!(
+                    sum_round(&products, &powers, &mut buckets),
+                    round_to_binary32_reference(&row),
+                    "{count} products, spread {spread}"
+                );
+            }
+        }
+        assert_eq!(sum_round(&[], &[], &mut buckets), 0);
+        assert_eq!(sum_round(&[0, 0], &[5, -900], &mut buckets), 0);
+    }
+
+    #[test]
+    fn parts_are_the_dyadic_value() {
+        let mut words = Words(0x2b8e_1f4d_93c6_5a07);
+        let specials = [
+            0u32,
+            0x8000_0000,
+            1,
+            0x8000_0001,
+            0x007f_ffff,
+            0x0080_0000,
+            0x7f7f_ffff,
+            0xff7f_ffff,
+            0x7f80_0000,
+            0xff80_0000,
+            0x7fc0_0000,
+        ];
+        let drawn = (0..1_000_000).map(|_| words.next() as u32);
+        for bits in specials.into_iter().chain(drawn) {
+            let parts = binary32_parts(bits);
+            let dyadic = Dyadic::from_binary32(bits);
+            assert_eq!(parts.is_some(), dyadic.is_some(), "{bits:#010x}");
+            if let (Some((whole, power)), Some(d)) = (parts, dyadic) {
+                if d.mantissa == 0 {
+                    assert_eq!(whole, 0, "{bits:#010x}");
+                } else {
+                    assert!(d.exponent >= power, "{bits:#010x}");
+                    assert_eq!(
+                        i128::from(whole),
+                        d.mantissa << (d.exponent - power) as u32,
+                        "{bits:#010x}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod part_tests {
+    //! A head screened in runs of rows, each run in its own screen, gives the
+    //! candidates the whole head gives, and a part survives its bytes.
+    use super::*;
+
+    struct Words(u64);
+
+    impl Words {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn below(&mut self, bound: u64) -> u64 {
+            self.next() % bound
+        }
+    }
+
+    const SCHEME: Scheme = Scheme {
+        width: Width::Sixteen,
+        grouping: Grouping::Groups,
+    };
+
+    #[test]
+    fn runs_of_rows_give_the_whole_head_candidates() -> Result<(), ExactError> {
+        let mut words = Words(0x51a4_c8e2_0bd3_9f67);
+        let mut compared = 0;
+        for case in 0..1500 {
+            let columns = SCREEN_GROUP * (1 + words.below(4) as usize);
+            let rows = 2 + words.below(60) as usize;
+            let mut bytes: Vec<u8> = (0..rows * columns)
+                .flat_map(|_| {
+                    let exponent = 8 + words.below(8) as u16;
+                    ((((words.below(2)) as u16) << 15)
+                        | (exponent << 10)
+                        | (words.next() as u16 & 0x3ff))
+                        .to_le_bytes()
+                })
+                .collect();
+            // Near ties: rows copied from earlier rows, some moved by one bit.
+            if case % 2 == 0 {
+                for row in 1..rows {
+                    if words.below(3) == 0 {
+                        let from = words.below(row as u64) as usize;
+                        let copy = bytes[2 * from * columns..2 * (from + 1) * columns].to_vec();
+                        bytes[2 * row * columns..2 * (row + 1) * columns].copy_from_slice(&copy);
+                        if words.below(2) == 0 {
+                            bytes[2 * (row * columns + words.below(columns as u64) as usize)] ^= 1;
+                        }
+                    }
+                }
+            }
+            let input: Vec<u32> = (0..columns)
+                .map(|_| {
+                    let exponent = 120 + words.below(14) as u32;
+                    (((words.below(2)) as u32) << 31)
+                        | (exponent << 23)
+                        | (words.next() as u32 & 0x7f_ffff)
+                })
+                .collect();
+            let whole =
+                HeadScreen::of(Dense::F16(&bytes), columns).expect("halves in whole groups");
+            let expected = whole.candidates(&input, SCHEME)?;
+            // The head cut into runs, as helpers hold it: helper h of n holds
+            // rows rows * h / n up to rows * (h + 1) / n.
+            let n = 1 + words.below(8) as usize;
+            let mut parts = Vec::new();
+            let mut every = true;
+            for h in 0..n {
+                let (start, end) = (rows * h / n, rows * (h + 1) / n);
+                if start == end {
+                    continue;
+                }
+                let run = HeadScreen::of(
+                    Dense::F16(&bytes[2 * start * columns..2 * end * columns]),
+                    columns,
+                )
+                .expect("halves in whole groups");
+                match run.part(&input, SCHEME, start as u32)? {
+                    Some(part) => {
+                        // Through its bytes, as a helper hands it over.
+                        let again = ScreenPart::from_bytes(&ScreenPart::to_bytes(Some(&part)));
+                        assert_eq!(again.as_ref(), Some(&part));
+                        parts.push(part);
+                    }
+                    None => every = false,
+                }
+            }
+            if expected.is_some() && every {
+                assert_eq!(screen_finish(&parts), expected, "case {case}, {n} runs");
+                compared += 1;
+            }
+        }
+        assert!(compared > 1000, "{compared} heads were compared");
+        assert_eq!(ScreenPart::from_bytes(&ScreenPart::to_bytes(None)), None);
+        assert_eq!(screen_finish(&[]), None);
         Ok(())
     }
 }

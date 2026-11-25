@@ -53,7 +53,7 @@ use hologram_ai_cpu_decode::{self as decode, Config, DecodeError, Initializer, S
 use hologram_ai_cpu_encode as encode;
 use hologram_ai_download::{Arriving, Label, Whole, LABEL_BYTES};
 use hologram_ai_exact::{decimal_binary32, decimal_whole, rotary_confirm, ExactError, RopeScaling};
-use hologram_ai_exact::{request_product, Dense, Layout, Q4Scales};
+use hologram_ai_exact::{request_product, Dense, HeadScreen, Layout, Q4Scales, ScreenPart};
 use hologram_ai_model_reader::holk::Container;
 use hologram_ai_model_reader::onnx::{DataFile, File, Graph, ImportError, Imported, ReadFile};
 use hologram_ai_model_reader::Kernel;
@@ -1555,6 +1555,9 @@ fn slices_written(
 thread_local! {
     /// A helper's slices, by product number: the first row and the rows.
     static HELD: RefCell<BTreeMap<u32, (u32, decode::Held)>> = const { RefCell::new(BTreeMap::new()) };
+    /// The screen of the head rows a helper holds (EN-125): its first row,
+    /// how many rows, and the screen.
+    static HELD_SCREEN: RefCell<Option<(u32, usize, HeadScreen)>> = const { RefCell::new(None) };
 }
 
 /// Hold the slices `decode_slices` wrote, in a helper.
@@ -1580,6 +1583,10 @@ pub extern "C" fn slices_hold(at: u32, len: u32) -> u32 {
             );
             i += 12 + length;
         }
+        let screen = held
+            .values()
+            .find_map(|(start, slice)| slice.screen().map(|s| (*start, slice.rows(), s)));
+        HELD_SCREEN.with_borrow_mut(|s| *s = screen);
         HELD.with_borrow_mut(|h| *h = held);
         Ok(Vec::new())
     })
@@ -1596,6 +1603,22 @@ pub extern "C" fn slices_run(at: u32, len: u32, number: u32) -> u32 {
             .chunks_exact(4)
             .map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]))
             .collect();
+        // A screen of the head rows held (EN-125): the part, at the first
+        // row, within the rows' own room, or no part where it does not fit.
+        if number == decode::SCREEN_NUMBER {
+            return HELD_SCREEN.with_borrow(|held| {
+                let (start, rows, screen) = held.as_ref().ok_or(CallError::NothingRead)?;
+                let part =
+                    decode::screen_part(screen, &input, *start).map_err(CallError::Decode)?;
+                let mut written = ScreenPart::to_bytes(part.as_ref());
+                if written.len() > 4 * rows {
+                    written = ScreenPart::to_bytes(None);
+                }
+                let mut out = start.to_le_bytes().to_vec();
+                out.extend_from_slice(&written);
+                Ok(out)
+            });
+        }
         HELD.with_borrow(|held| {
             let (start, slice) = held.get(&number).ok_or(CallError::NothingRead)?;
             let rows = slice.product(&input).map_err(CallError::Decode)?;

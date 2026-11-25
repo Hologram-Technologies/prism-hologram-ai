@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 
 use hologram_ai_exact::{
     self as exact, Dense, DenseLayout, Dyadic, ExactError, Grouping, HeadScreen, Q4Matrix,
-    Q4Scales, Q4Zeros, RopeScaling, Row, Scheme, Sum, Width,
+    Q4Scales, Q4Zeros, RopeScaling, Row, Scheme, ScreenPart, Width,
 };
 use hologram_ai_onnx_preflight::stream::Node;
 
@@ -763,25 +763,43 @@ pub fn attend_head(
 ) -> Result<Vec<u32>, DecodeError> {
     let head_dim = query.len();
     let at = |t: usize| (t * kv_heads + kv) * head_dim;
-    let exponents = (0..keys.len() / (kv_heads * head_dim))
-        .map(|t| {
-            let mut row = Sum::new();
-            for (&a, &b) in query.iter().zip(&keys[at(t)..at(t) + head_dim]) {
-                let (a, b) = (value(a)?, value(b)?);
-                row.add(a.mantissa * b.mantissa, a.exponent + b.exponent);
-            }
-            exponent(row.round(), root)
-        })
-        .collect::<Result<Vec<i64>, DecodeError>>()?;
+    let parts = |bits: u32| {
+        exact::binary32_parts(bits).ok_or(DecodeError::Exact(ExactError::InputNotFinite))
+    };
+    // Each sum's products and powers, and its buckets, kept from sum to sum.
+    let (mut products, mut powers, mut buckets) = (Vec::new(), Vec::new(), Vec::new());
+    let query = query
+        .iter()
+        .map(|&bits| parts(bits))
+        .collect::<Result<Vec<(i64, i32)>, DecodeError>>()?;
+    let seen = keys.len() / (kv_heads * head_dim);
+    let mut exponents = Vec::with_capacity(seen);
+    for t in 0..seen {
+        products.clear();
+        powers.clear();
+        for (&(a, ea), &b) in query.iter().zip(&keys[at(t)..at(t) + head_dim]) {
+            let (b, eb) = parts(b)?;
+            // Two 24-bit significands: below 2^48.
+            products.push(a * b);
+            powers.push(ea + eb);
+        }
+        exponents.push(exponent(
+            exact::sum_round(&products, &powers, &mut buckets),
+            root,
+        )?);
+    }
     let weights = exact::softmax_exp2(&exponents);
     (0..head_dim)
         .map(|j| {
-            let mut row = Sum::new();
+            products.clear();
+            powers.clear();
             for (t, &p) in weights.iter().enumerate() {
-                let v = value(values[at(t) + j])?;
-                row.add(i128::from(p) * v.mantissa, v.exponent - 30);
+                let (v, ev) = parts(values[at(t) + j])?;
+                // A weight is at most 2^30 and a significand below 2^24.
+                products.push(i64::from(p) * v);
+                powers.push(ev - 30);
             }
-            Ok(row.round())
+            Ok(exact::sum_round(&products, &powers, &mut buckets))
         })
         .collect()
 }
@@ -1216,6 +1234,16 @@ pub struct Held {
 }
 
 impl Held {
+    /// The screen of the head rows it holds (EN-125): `None` for a q4 slice,
+    /// a head of binary32, or one the screen does not read.
+    #[must_use]
+    pub fn screen(&self) -> Option<HeadScreen> {
+        if self.shape.first() != Some(&2) {
+            return None;
+        }
+        HeadScreen::of(Dense::F16(&self.bytes), *self.shape.get(2)?)
+    }
+
     /// The slice `bytes` hold.
     ///
     /// # Errors
@@ -1557,11 +1585,61 @@ pub fn pick_with(
     screen: Option<&HeadScreen>,
     products: &mut dyn Products,
 ) -> Result<u32, DecodeError> {
+    let vocab = model.dims.vocab;
+    pick_by(
+        model,
+        session,
+        token,
+        &mut |h| match screen {
+            Some(screen) if screen.rows() == vocab => Ok(screen.candidates(h, SCHEME)?),
+            _ => Ok(None),
+        },
+        products,
+    )
+}
+
+/// What gives [`pick_by`] the rows that may hold the largest logit, from the
+/// row the head reads: `None` for every row.
+pub type Candidates<'a> = dyn FnMut(&[u32]) -> Result<Option<Vec<usize>>, DecodeError> + 'a;
+
+/// The product number a screen is asked under (EN-125): no matrix has it.
+/// A helper holding head rows answers it with its [`ScreenPart`], written at
+/// its first row.
+pub const SCREEN_NUMBER: u32 = u32::MAX - 1;
+
+/// A run of head rows screened from row `first` under the forward pass's
+/// scheme (EN-125): what a helper holding them answers to [`SCREEN_NUMBER`].
+///
+/// # Errors
+///
+/// [`DecodeError::Exact`] when the input is refused.
+pub fn screen_part(
+    screen: &HeadScreen,
+    input: &[u32],
+    first: u32,
+) -> Result<Option<ScreenPart>, DecodeError> {
+    Ok(screen.part(input, SCHEME, first)?)
+}
+
+/// [`pick_with`], the rows that may hold the largest logit given by
+/// `candidates` from the row the head reads (EN-125): `None` multiplies every
+/// row as [`greedy`] reads them. Where the head is screened by helpers in
+/// runs of rows, `candidates` merges their [`ScreenPart`]s with
+/// [`exact::screen_finish`], which gives the rows the whole head's screen
+/// gives.
+///
+/// # Errors
+///
+/// As [`step_with`].
+pub fn pick_by(
+    model: &Model<'_>,
+    session: &mut Session,
+    token: u32,
+    candidates: &mut Candidates<'_>,
+    products: &mut dyn Products,
+) -> Result<u32, DecodeError> {
     let h = through(model, session, token, products)?;
-    let rows = match screen {
-        Some(screen) if screen.rows() == model.dims.vocab => screen.candidates(&h, SCHEME)?,
-        _ => None,
-    };
+    let rows = candidates(&h)?;
     let picked = match rows {
         Some(rows) => {
             let mut logits = Vec::with_capacity(rows.len());

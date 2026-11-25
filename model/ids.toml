@@ -1223,3 +1223,15 @@ id = "EN-124"
 level = "build"
 suite = "engine"
 statement = "The engine requires WebAssembly SIMD: engine-build compiles hologram-ai-wasm with simd128, and crates/exact's q4 unit sums take a whole row of 32-wide units with no zero points in one call that multiplies each unit's sixteen bytes against its four code vectors by i32x4.dot_i16x8_s, built once for the input, and other units sixteen bytes at a time the same way, with the zero point taken out of the sum by the unit's code total; a row's scales are read in one pass and each unit's power and block found once for the matrix. Written with WebAssembly's SIMD functions by name and no unsafe code, and checked equal to the product as first written by the crate's tests compiled to wasm32 with simd128 and run in Node, as well as natively"
+
+[[id]]
+id = "EN-125"
+level = "build"
+suite = "engine"
+statement = "The helpers screen the head: a helper holding head rows of halves builds their HeadScreen when it holds them, and answers decode::SCREEN_NUMBER with the ScreenPart of its rows, written at its first row, within its rows' own room; exact::screen_finish merges the parts into the candidates the whole head's screen gives, because a part keeps every row whose upper bound reaches the floor its own best lower bound sets and the floor only rises with a higher best; cpu-decode's pick_by takes the candidates from such a merge. Checked by running the module's helpers in Node against the whole head's screen natively"
+
+[[id]]
+id = "EN-126"
+level = "build"
+suite = "engine"
+statement = "Attention sums exactly by exponent: cpu-decode's attend_head reads each binary32 value as its significand and power by exact::binary32_parts, and each score and output is exact::sum_round of the products, which adds products of one power in one i128 bucket and folds the buckets once by doubling, or adds by Sum where the powers lie more than 40 apart; the bits are KN-62's, which the kernel test replays"

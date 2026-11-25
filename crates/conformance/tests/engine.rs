@@ -13099,7 +13099,9 @@ fn engine_en_123() {
         .expect("crates/exact's source");
     for needle in [
         "const SCREEN_BITS: i64 = 62;",
-        "let floor = best - ((best.unsigned_abs() >> 22) as i64) - 1;",
+        "fn screen_floor(best: i64) -> i64 {
+    best - ((best.unsigned_abs() >> 22) as i64) - 1
+}",
         "if need > SCREEN_BITS {",
         "fn every_code_is_within_half_a_step_of_its_half()",
         "fn the_first_largest_row_is_always_a_candidate()",
@@ -13345,3 +13347,202 @@ for (const c of cases) {
 }
 console.log(`agreed ${agreed}`);
 "#;
+
+/// `EN-125`: The helpers screen the head: a helper holding head rows of halves builds their HeadScreen when it holds them, and answers decode::SCREEN_NUMBER with the ScreenPart of its rows, written at its first row, within its rows' own room; exact::screen_finish merges the parts into the candidates the whole head's screen gives, because a part keeps every row whose upper bound reaches the floor its own best lower bound sets and the floor only rises with a higher best; cpu-decode's pick_by takes the candidates from such a merge. Checked by running the module's helpers in Node against the whole head's screen natively
+#[test]
+fn engine_en_125() {
+    use hologram_ai_cpu_decode::{Slice, SCREEN_NUMBER};
+    use hologram_ai_exact::{screen_finish, Dense, HeadScreen, ScreenPart};
+    let scheme = hologram_ai_exact::Scheme {
+        width: hologram_ai_exact::Width::Sixteen,
+        grouping: hologram_ai_exact::Grouping::Groups,
+    };
+    let mut state = 0x3c6e_f372_a54f_f53au64;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let mut cases = Vec::new();
+    let mut expected = Vec::new();
+    for case in 0..24u32 {
+        let columns = 32 * (1 + (next() % 3) as usize);
+        let rows = 600 + (next() % 600) as usize;
+        let mut bytes: Vec<u8> = (0..rows * columns)
+            .flat_map(|_| {
+                let exponent = 8 + (next() % 8) as u16;
+                ((((next() & 1) as u16) << 15) | (exponent << 10) | (next() as u16 & 0x3ff))
+                    .to_le_bytes()
+            })
+            .collect();
+        // Near ties: some rows copies of earlier ones, some moved by one bit.
+        for row in 1..rows {
+            if next() % 40 == 0 {
+                let from = (next() % row as u64) as usize;
+                let copy = bytes[2 * from * columns..2 * (from + 1) * columns].to_vec();
+                bytes[2 * row * columns..2 * (row + 1) * columns].copy_from_slice(&copy);
+                if next() % 2 == 0 {
+                    bytes[2 * (row * columns + (next() % columns as u64) as usize)] ^= 1;
+                }
+            }
+        }
+        let input: Vec<u32> = (0..columns)
+            .map(|_| {
+                let exponent = 122 + (next() % 9) as u32;
+                (((next() & 1) as u32) << 31) | (exponent << 23) | (next() as u32 & 0x7f_ffff)
+            })
+            .collect();
+        let whole = HeadScreen::of(Dense::F16(&bytes), columns)
+            .expect("halves in whole groups")
+            .candidates(&input, scheme)
+            .expect("finite input");
+        let Some(whole) = whole else { continue };
+        let n = 1 + (next() % 8) as usize;
+        let holds: Vec<String> = (0..n)
+            .filter_map(|h| {
+                let (start, end) = (rows * h / n, rows * (h + 1) / n);
+                (start < end).then(|| {
+                    let slice = Slice::Head {
+                        weights: Dense::F16(&bytes[2 * start * columns..2 * end * columns]),
+                        columns,
+                        rows: end - start,
+                    };
+                    let held = slice.to_bytes();
+                    let mut record = Vec::new();
+                    for word in [u32::MAX, start as u32, held.len() as u32] {
+                        record.extend(word.to_le_bytes());
+                    }
+                    record.extend(held);
+                    record.iter().map(|b| format!("{b:02x}")).collect()
+                })
+            })
+            .collect();
+        cases.push(serde_json::json!({
+            "case": case,
+            "holds": holds,
+            "input": input.iter().flat_map(|w| w.to_le_bytes()).map(|b| format!("{b:02x}")).collect::<String>(),
+        }));
+        expected.push(whole);
+    }
+    assert!(
+        cases.len() >= 20,
+        "{} heads were screened whole",
+        cases.len()
+    );
+    let module = built_module();
+    let target = target_dir();
+    let listed = target.join("en-125-cases.json");
+    std::fs::write(&listed, serde_json::to_string(&cases).expect("JSON")).expect("written");
+    let script = target.join("en-125-browser.mjs");
+    std::fs::write(
+        &script,
+        SCREEN_BROWSER_CHECK.replace("SCREEN_NUMBER", &SCREEN_NUMBER.to_string()),
+    )
+    .expect("the script is written");
+    let ran = std::process::Command::new("node")
+        .arg(&script)
+        .arg(&module)
+        .arg(&listed)
+        .output()
+        .expect("node runs the module the page loads");
+    assert!(
+        ran.status.success(),
+        "the module's helpers did not screen:\n{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    let answers: Vec<Vec<String>> =
+        serde_json::from_slice(&ran.stdout).expect("the script prints its answers as JSON");
+    assert_eq!(answers.len(), expected.len(), "every head was asked");
+    // A helper whose rows have no room for its candidates answers no part,
+    // and the head is then multiplied whole; the rest must merge exactly.
+    let mut merged = 0;
+    for (i, (answered, whole)) in answers.iter().zip(&expected).enumerate() {
+        let parts: Option<Vec<ScreenPart>> = answered
+            .iter()
+            .map(|text| {
+                let bytes: Vec<u8> = (0..text.len())
+                    .step_by(2)
+                    .map(|at| u8::from_str_radix(&text[at..at + 2], 16).expect("hex"))
+                    .collect();
+                ScreenPart::from_bytes(&bytes[4..])
+            })
+            .collect();
+        if let Some(parts) = parts {
+            assert_eq!(
+                screen_finish(&parts).as_ref(),
+                Some(whole),
+                "head {i}: the helpers' parts are not the whole head's candidates"
+            );
+            merged += 1;
+        }
+    }
+    assert!(
+        merged * 5 >= expected.len() * 4,
+        "{merged} of {} heads merged",
+        expected.len()
+    );
+}
+
+/// Holds each run of a head in its own instance of the module, as one helper
+/// does, asks it to screen, and prints every answer.
+const SCREEN_BROWSER_CHECK: &str = r#"
+import { readFileSync } from "node:fs";
+
+const [, , modulePath, casesPath] = process.argv;
+const cases = JSON.parse(readFileSync(casesPath, "utf8"));
+const compiled = new WebAssembly.Module(readFileSync(modulePath));
+const unhex = (text) => Uint8Array.from(text.match(/../g) ?? [], (pair) => parseInt(pair, 16));
+const enhex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+const answers = [];
+for (const c of cases) {
+  const parts = [];
+  for (const hold of c.holds) {
+    const call = new WebAssembly.Instance(compiled, { kernel: { ask: () => 0, product: () => 1 } }).exports;
+    const given = (bytes, use) => {
+      const at = call.allocate(bytes.length);
+      new Uint8Array(call.memory.buffer).set(bytes, at);
+      try { return use(at, bytes.length); } finally { call.release(at); }
+    };
+    if (given(unhex(hold), (at, len) => call.slices_hold(at, len)) !== 0) throw new Error(`head ${c.case}: slices_hold refused`);
+    const said = given(unhex(c.input), (at, len) => call.slices_run(at, len, SCREEN_NUMBER));
+    const answer = new Uint8Array(call.memory.buffer).slice(call.result_at(), call.result_at() + call.result_len());
+    if (said !== 0) throw new Error(`head ${c.case}: slices_run said ${said} ${new TextDecoder().decode(answer)}`);
+    parts.push(enhex(answer));
+  }
+  answers.push(parts);
+}
+console.log(JSON.stringify(answers));
+"#;
+
+/// `EN-126`: Attention sums exactly by exponent: cpu-decode's attend_head reads each binary32 value as its significand and power by exact::binary32_parts, and each score and output is exact::sum_round of the products, which adds products of one power in one i128 bucket and folds the buckets once by doubling, or adds by Sum where the powers lie more than 40 apart; the bits are KN-62's, which the kernel test replays
+#[test]
+fn engine_en_126() {
+    let decoder = std::fs::read_to_string(root().join("crates/cpu-decode/src/lib.rs"))
+        .expect("cpu-decode's source");
+    let start = decoder.find("pub fn attend_head(").expect("attend_head");
+    let attend = &decoder[start..start + decoder[start..].find("\n}\n").expect("its end")];
+    assert!(
+        attend.contains("exact::binary32_parts(bits)"),
+        "attend_head must read values by binary32_parts:\n{attend}"
+    );
+    assert_eq!(
+        attend
+            .matches("exact::sum_round(&products, &powers, &mut buckets)")
+            .count(),
+        2,
+        "attend_head must sum both its scores and its outputs by sum_round:\n{attend}"
+    );
+    let source = std::fs::read_to_string(root().join("crates/exact/src/lib.rs"))
+        .expect("crates/exact's source");
+    for needle in [
+        "const FOLD_SPREAD: i32 = 40;",
+        "fn a_folded_sum_rounds_as_the_register_does()",
+        "fn parts_are_the_dyadic_value()",
+    ] {
+        assert!(
+            source.contains(needle),
+            "crates/exact must keep the fold's bound or its test: {needle}"
+        );
+    }
+}
