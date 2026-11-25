@@ -231,9 +231,10 @@ function engineOver(m, sizes, capacity) {
   let position = 0;
 
   // One token through the model: the greedy token, and the logits if asked,
-  // read from their binary32 bits.
+  // read from their binary32 bits. Without logits the module picks the token
+  // multiplying only the head rows its screen keeps (EN-127): the same token.
   function stepSync(token, wantLogits = false) {
-    const said = m.call("decode_step", token);
+    const said = m.call(wantLogits ? "decode_step" : "decode_pick", token);
     position += 1;
     const logits = wantLogits ? new Float32Array(said.slice(4).buffer) : null;
     return { token: word(said), logits };

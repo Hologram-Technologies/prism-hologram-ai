@@ -3144,7 +3144,8 @@ impl ScreenPart {
 /// was screened in: the rows of every part whose upper bound reaches the
 /// floor the best lower bound of all of them sets. `None` where the parts do
 /// not count in one power, the best bound is 0, or it lies below binary32's
-/// normal range, where a step is not a part of the value: then every row is
+/// normal range, where a step is not a part of the value, or the parts are
+/// not runs of rows that follow one another in order: then every row is
 /// multiplied.
 #[must_use]
 pub fn screen_finish(parts: &[ScreenPart]) -> Option<Vec<usize>> {
@@ -3159,13 +3160,31 @@ pub fn screen_finish(parts: &[ScreenPart]) -> Option<Vec<usize>> {
         return None;
     }
     let floor = screen_floor(best);
-    let mut rows: Vec<usize> = parts
+    // Each part is a run of rows in order and runs do not overlap, so the
+    // parts in order of their first row give the rows in order. Ordering a
+    // handful of parts, not sorting the rows, keeps a sort of row numbers out
+    // of the page's module.
+    let mut runs: Vec<&[(u32, i64)]> = parts
         .iter()
-        .flat_map(|part| part.rows.iter())
+        .map(|part| part.rows.as_slice())
+        .filter(|rows| !rows.is_empty())
+        .collect();
+    for at in 1..runs.len() {
+        let mut j = at;
+        while j > 0 && runs[j - 1][0].0 > runs[j][0].0 {
+            runs.swap(j - 1, j);
+            j -= 1;
+        }
+    }
+    let rows: Vec<usize> = runs
+        .iter()
+        .flat_map(|run| run.iter())
         .filter(|&&(_, upper)| upper >= floor)
         .map(|&(row, _)| row as usize)
         .collect();
-    rows.sort_unstable();
+    if rows.windows(2).any(|pair| pair[0] >= pair[1]) {
+        return None;
+    }
     Some(rows)
 }
 
@@ -4435,12 +4454,26 @@ mod part_tests {
             }
             if expected.is_some() && every {
                 assert_eq!(screen_finish(&parts), expected, "case {case}, {n} runs");
+                // Helpers answer in any order: the merge is the same.
+                parts.reverse();
+                assert_eq!(
+                    screen_finish(&parts),
+                    expected,
+                    "case {case}, {n} runs reversed"
+                );
                 compared += 1;
             }
         }
         assert!(compared > 1000, "{compared} heads were compared");
         assert_eq!(ScreenPart::from_bytes(&ScreenPart::to_bytes(None)), None);
         assert_eq!(screen_finish(&[]), None);
+        // Rows out of order are not runs: every row is multiplied.
+        let unordered = ScreenPart {
+            lowest: 0,
+            best: 1 << 40,
+            rows: vec![(5, 1 << 40), (3, 1 << 40)],
+        };
+        assert_eq!(screen_finish(&[unordered]), None);
         Ok(())
     }
 }

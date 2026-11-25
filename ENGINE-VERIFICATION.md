@@ -3503,3 +3503,39 @@ Planted on 2026-11-25:
 Both scaffolded tests failed first with `EN-125 is registered and not built` and `EN-126 is registered and not built`. As with EN-122 to EN-124, the code was written before the IDs were registered.
 
 The module is 2,072,166 bytes by `just engine-build`, 98 per cent of the 2,097,152 a page may ask for, and the seal moves to `blake3:507200c9…b5b8` (EN-90).
+
+## EN-127, the page picks a token without every logit
+
+The page's integer engine asked `decode_step` for every token and read only its first word: the module multiplied all of the head's rows, a quarter of a token, for logits nothing read. `decode_pick` answers the greedy token alone. With no helpers it picks by `cpu-decode`'s `pick_with` and the module's own `HeadScreen` of the head, built at the first pick and dropped when a weight is handed in, the model is opened, or it is cleared. With the page's CPU helpers, which say so by `decode_screen_parts(1)`, it asks `SCREEN_NUMBER` through `decode::screen_asked`, which reads each helper's `ScreenPart` at its first row and merges them by `screen_finish` (EN-125). WebGPU's worker never says so, and its head is multiplied there as before. Wherever a screen cannot say, every row is multiplied. `integer.mjs` asks `decode_pick` whenever no logits are asked; `step(token, { logits: true })` still asks `decode_step`.
+
+What is checked. `engine_en_127` runs GP-19's Qwen3 fixture natively: sixteen picks through `pick_by` from one to four helpers' parts, each written as the module's `slices_run` writes it, and sixteen from the module's own `decode_pick`, all equal to `decode_step`'s greedy tokens, every helper pick screened. A refused ask and a missing part give no candidates. It requires `integer.mjs` to ask `decode_pick` and `integer-helpers.mjs` to call `decode_screen_parts`. The module's helper ask itself is `helped`, which runs only in a browser; the slices_run side of it is `engine_en_125`'s.
+
+Measured on 2026-11-25 with the threads harness, Qwen3-0.6B, wasm32 with `simd128`, Node 22, the page's own `integer-helpers.mjs`, a 33-id prompt then 12 tokens, this machine under other load, two runs each:
+
+| | every head row, as `decode_step` | screened, as `decode_pick` |
+| --- | ---: | ---: |
+| one thread | 0.67, 0.68 s a token | 0.26, 0.26 s |
+| 8 helpers | 0.22, 0.22 s | 0.15, 0.14 s |
+
+Every run gave the reference's first 12 ids, and every helper pick was screened, at most 3 rows multiplied. The harness calls the functions `decode_pick` calls; the page in a browser was not timed here.
+
+### The gate: `cargo test -p repo-conformance --test engine engine_en_127`
+
+Planted on 2026-11-25:
+
+| Planted | Result |
+| --- | --- |
+| `screen_asked` reading each part one row past its first | rejected: `a pick: Elsewhere` |
+| `integer.mjs` stepping every token by `decode_step` | rejected: `integer.mjs must pick by decode_pick when no logits are asked` |
+| `integer-helpers.mjs` not calling `decode_screen_parts` | rejected: `the page's CPU helpers must say they answer the screen's parts` |
+| `screen_finish` not ordering the parts | rejected: `part_tests`, `case 12, 8 runs reversed` |
+| `screen_finish` not refusing rows out of order | rejected: `part_tests`, the unordered part |
+| none | passed |
+
+Reading each helper's part at the next helper's place passes, and is not a defect: it permutes the parts, and the merge does not depend on their order. Dropping the cached screen on a new weight is not reached by a test: every path that changes the model here also resets or clears it.
+
+The scaffolded test failed first with `EN-127 is registered and not built`; written before the page's change, it failed on `integer.mjs must pick by decode_pick when no logits are asked`.
+
+The module as `engine_en_26` builds it, without `simd128`, first came to 2,100,800 bytes, over the 2,097,152 a page may ask for. Two changes brought it back without moving the ceiling. `screen_finish` no longer sorts the merged rows: each part is a run of rows in order and runs do not overlap, so it orders the handful of parts by their first row and concatenates them, and gives no candidates, every row multiplied, where the rows are not then in order; this removed the only sort of row numbers from the module, about 3.6 KB. `decode_pick` asks one candidates closure and calls `pick_by` once, through `decode::screen_candidates`, rather than compiling the pick once for each kind of screen. `part_tests` now merge every cut's parts in reverse as well, and an unordered part gives none.
+
+CI's build of that came to 2,097,300, still 148 over: the test's build carries the machine's paths. `model_of`, which builds the forward pass's map of weights at each call, collected it from the module's own map, which compiles a sort of (name, weight) pairs into the module for entries already in order; it now inserts them one at a time, the same map, and the module is about 5.3 KB smaller. The module is 2,091,795 bytes as `engine_en_26` builds it on this machine. By `just engine-build` it is 2,076,173 bytes, and the seal moves to `blake3:5f02dff4…8e0c` (EN-90).
