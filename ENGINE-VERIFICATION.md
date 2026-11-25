@@ -3453,3 +3453,53 @@ Planted the same day:
 `engine_en_123` pins the screen's lines that changed: `const SCREEN_BITS: i64 = 62;`, the margin in an `i64`, and `if need > SCREEN_BITS {`.
 
 The module is 2,060,013 bytes by `just engine-build`, and the seal moves to `blake3:24ba067a…0345` (EN-90).
+
+## EN-126, attention's sums by power
+
+`attend_head` reads each query, key and value word by `exact::binary32_parts`, its signed significand and power, and adds a score's products and an output's products by `exact::sum_round`: each product goes into the `i128` bucket of its power, the buckets are folded by doubling from the highest, and the total is rounded once by `round_whole`. Where the products' powers lie more than 40 apart (`FOLD_SPREAD`), or there are 2^20 of them or more, it adds them in the wide register (`Sum`) as before. A score's product is below 2^48 and an output's below 2^55, so the buckets and the fold stay inside 127 bits. The value is the same exact sum, so the bits are the same.
+
+What is checked. `kernel_kn_62` replays the LexLean attention heads through `attend_head` and requires KN-62's bits. The crate's `fold_tests` compare `sum_round` with the register on near and far powers, zeros, and cancelling terms, and check `binary32_parts` against the value each word denotes. `engine_en_126` requires `attend_head` to use both and the crate to keep the bound and its tests.
+
+Measured on 2026-11-24, wasm32 with `simd128`, Node 22, one thread, this machine at about two thirds load: a token in 0.246 to 0.251 s against 0.30 to 0.45 s before, the reference's first 12 ids every run.
+
+### The gate: `cargo test -p repo-conformance --test engine engine_en_126`
+
+Planted on 2026-11-24 and 2026-11-25:
+
+| Planted | Result |
+| --- | --- |
+| attention's outputs summed one power too low (`ev - 31`) | rejected: `kernel_kn_62` |
+| `FOLD_SPREAD` at 90 | rejected: `fold_tests`, and `engine_en_126`: `crates/exact must keep the fold's bound or its test` |
+| none | passed |
+
+## EN-125, the head's screen on the helpers
+
+Each helper that holds rows of the head keeps their screen (`Held::screen`), and answers the product number `SCREEN_NUMBER` with a `ScreenPart`: the best lower bound among its rows, the power the bounds count in, and each row whose upper bound reaches the floor that best sets, with that bound. It writes the part where its rows' logits would go, within their room, or no part where it does not fit. The model's instance merges the parts with `exact::screen_finish`, which takes the best of all of them and keeps the rows that reach its floor. The floor only rises with a higher best, so a row a helper leaves out the whole head leaves out too, and the merge gives the whole head's candidates. Where a helper answers no part, every row is multiplied. `HeadScreen::candidates` is now the merge of one part, so the whole head and the helpers run the same filter.
+
+What is checked. `engine_en_125` builds the module the page loads and holds each run of 24 heads, cut into one to eight runs, in its own instance as a helper does, asks each `SCREEN_NUMBER` in Node, and requires the merged parts to be the candidates the whole head's screen gives natively, on heads with copied and one-bit-moved rows. The crate's `part_tests` hold the same merge over 1,500 heads and every part through its bytes. `screen_tests` hold the filter itself, now shared.
+
+Measured on 2026-11-25 with the threads harness, the page's own `integer-helpers.mjs` in Node 22, Qwen3-0.6B, wasm32 with `simd128`, a 33-id prompt then 12 tokens, this machine (12 cores) under other load:
+
+| Helpers | 0 | 3 | 4 | 8 | 11 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| a token, median | 0.23 to 0.34 s | 0.23 s | 0.22 s | 0.128 to 0.134 s | 0.125 s |
+| prefill, a prompt id | 0.12 to 0.16 s | 0.16 s | 0.12 s | 0.10 s | 0.10 s |
+
+Every run gave the reference's first 12 ids, and every pick through helpers was screened by their parts, with at most 3 candidate rows. Before the screen was split, 8 helpers gave 0.22 to 0.30 s a token, about 3.5 tokens a second; now about 7.8.
+
+The page's module answers `decode_step` with every logit and does not yet pick by the screen (EN-123); these times are the harness's, which picks by `decode::pick_by`.
+
+### The gate: `cargo test -p repo-conformance --test engine engine_en_125`
+
+Planted on 2026-11-25:
+
+| Planted | Result |
+| --- | --- |
+| the module numbers a helper's part from row 0 | rejected: `head 0: the helpers' parts are not the whole head's candidates` |
+| `screen_finish` keeps every row the parts sent | rejected: `part_tests` |
+| a part keeps only rows at or above its best, or above its floor by 2^20 | rejected: `screen_tests::the_first_largest_row_is_always_a_candidate`; `part_tests` and `engine_en_125` pass it, since the whole head runs the same filter |
+| none | passed |
+
+Both scaffolded tests failed first with `EN-125 is registered and not built` and `EN-126 is registered and not built`. As with EN-122 to EN-124, the code was written before the IDs were registered.
+
+The module is 2,072,166 bytes by `just engine-build`, 98 per cent of the 2,097,152 a page may ask for, and the seal moves to `blake3:507200c9…b5b8` (EN-90).

@@ -946,3 +946,17 @@ Feature: engine
     When engine_en_124 builds the module the page loads, holds 4-bit slices in it by slices_hold and multiplies them by slices_run in Node, and multiplies the same slices natively, where no SIMD function is compiled
     Then every row the module gives is the bit pattern the native crate gives, for whole rows of 32-wide units, packed zero points, blocks of 16, 64 and 256, ragged widths, and half and binary32 scales
     And engine-build passes -Ctarget-feature=+simd128 to the module's build
+
+  @EN-125 @build
+  Scenario: The helpers screen the head: a helper holding head rows of halves builds their HeadScreen when it holds them, and answers decode::SCREEN_NUMBER with the ScreenPart of its rows, written at its first row, within its rows' own room; exact::screen_finish merges the parts into the candidates the whole head's screen gives, because a part keeps every row whose upper bound reaches the floor its own best lower bound sets and the floor only rises with a higher best; cpu-decode's pick_by takes the candidates from such a merge. Checked by running the module's helpers in Node against the whole head's screen natively
+    Given a head of halves cut into runs of rows as helpers hold them, and the module the page loads
+    When engine_en_125 holds each run in its own instance of the module by slices_hold and asks it decode::SCREEN_NUMBER by slices_run in Node
+    Then exact::screen_finish of the parts the instances answer is the candidates the whole head's screen gives natively, on heads that nearly tie, cut into one to eight runs
+    And the crate's part_tests hold the same merge for every cut and a part through its bytes
+
+  @EN-126 @build
+  Scenario: Attention sums exactly by exponent: cpu-decode's attend_head reads each binary32 value as its significand and power by exact::binary32_parts, and each score and output is exact::sum_round of the products, which adds products of one power in one i128 bucket and folds the buckets once by doubling, or adds by Sum where the powers lie more than 40 apart; the bits are KN-62's, which the kernel test replays
+    Given cpu-decode's attend_head and crates/exact's sum_round and binary32_parts
+    When kernel_kn_62 replays the LexLean attention heads through attend_head, and the crate's fold_tests compare sum_round with the register
+    Then every score and output is KN-62's bits, and every folded sum is the register's rounding of the same terms, near and far powers, zeros and cancelling terms among them
+    And engine_en_126 requires attend_head to read values by binary32_parts and sum both by sum_round
