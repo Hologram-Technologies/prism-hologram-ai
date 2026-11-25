@@ -1235,3 +1235,9 @@ id = "EN-126"
 level = "build"
 suite = "engine"
 statement = "Attention sums exactly by exponent: cpu-decode's attend_head reads each binary32 value as its significand and power by exact::binary32_parts, and each score and output is exact::sum_round of the products, which adds products of one power in one i128 bucket and folds the buckets once by doubling, or adds by Sum where the powers lie more than 40 apart; the bits are KN-62's, which the kernel test replays"
+
+[[id]]
+id = "EN-127"
+level = "build"
+suite = "engine"
+statement = "The page picks a token without every logit: the module's decode_pick takes a token through the open model and answers only the greedy token, the one decode_step answers, by cpu-decode's pick_by; with helpers that answer screen parts, as decode_screen_parts says the page's CPU helpers do, the candidates are exact::screen_finish of their parts, with none the module's own HeadScreen of the head, cached until the model changes; where either cannot say, every row is multiplied. The page's integer engine asks decode_pick for every token whose logits nothing reads. Checked on GP-19's Qwen3 fixture: sixteen picks from one to four helpers' parts, as the module's slices_run writes them, and sixteen from the module's own decode_pick, are decode_step's greedy tokens, every helper pick screened; and the page's sources ask decode_pick and decode_screen_parts"

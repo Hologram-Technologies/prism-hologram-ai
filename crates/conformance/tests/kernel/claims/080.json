@@ -2,15 +2,15 @@
   "decision": 80,
   "claims": [
     {
-      "request": "50507200c94ea1ab9502d447bdb3d9aac19c2dfc886854688ce77c9e06a940b5b8",
+      "request": "507a0a2776ee42dc2d61000748b51674c74caa4399a380876cee7411a94a9d413a",
       "answer": "sealed"
     },
     {
-      "request": "50517200c94ea1ab9502d447bdb3d9aac19c2dfc886854688ce77c9e06a940b5b8",
+      "request": "507b0a2776ee42dc2d61000748b51674c74caa4399a380876cee7411a94a9d413a",
       "answer": "not the sealed engine"
     },
     {
-      "request": "50507200c94ea1ab9502d447bdb3d9aac19c2dfc886854688ce77c9e06a940b5",
+      "request": "507a0a2776ee42dc2d61000748b51674c74caa4399a380876cee7411a94a9d41",
       "answer": "invalid request"
     }
   ]

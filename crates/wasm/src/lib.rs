@@ -1028,6 +1028,13 @@ struct Decode {
     held: Option<usize>,
     /// A prompt on its way through the model a layer at a time (EN-110).
     prefill: Option<decode::Prefill>,
+    /// The head's screen for `decode_pick` with no helpers (EN-127), once
+    /// built: `Some(None)` where the head is not screened. A new weight or
+    /// opening drops it.
+    screen: Option<Option<HeadScreen>>,
+    /// Whether the helpers answer the screen's parts (EN-127): the page's CPU
+    /// helpers do, WebGPU's worker does not.
+    screen_parts: bool,
 }
 
 thread_local! {
@@ -1086,7 +1093,10 @@ pub extern "C" fn decode_tensor(at: u32, len: u32) -> u32 {
             .to_string();
         let data_type = u64::from(word(&given, 4 + named)?);
         let bytes = given.get(8 + named..).ok_or(CallError::WrongSize)?.to_vec();
-        DECODE.with_borrow_mut(|d| d.tensors.insert(name, (data_type, bytes)));
+        DECODE.with_borrow_mut(|d| {
+            d.screen = None;
+            d.tensors.insert(name, (data_type, bytes))
+        });
         Ok(Vec::new())
     })
 }
@@ -1158,6 +1168,7 @@ pub extern "C" fn decode_open(at: u32, len: u32) -> u32 {
             })?;
             d.config = Some(config);
             d.session = Some(session);
+            d.screen = None;
             serde_json::to_vec(&dims).map_err(|_| CallError::NotText)
         })
     })
@@ -1267,6 +1278,47 @@ pub extern "C" fn decode_step(token: u32) -> u32 {
             d.session = Some(session);
             let logits = stepped?;
             stepped_answer(&logits)
+        })
+    })
+}
+
+/// One token through the open model, answering only the greedy token, four
+/// bytes, the token `decode_step` answers (EN-127): the head's rows are
+/// multiplied only where the screen cannot rule them out. With helpers that
+/// answer the screen's parts they screen their own rows; with none, the
+/// module screens the whole head, built once for the open model.
+#[allow(unsafe_code, reason = "a module that exports nothing cannot be called")]
+#[no_mangle]
+pub extern "C" fn decode_pick(token: u32) -> u32 {
+    answer(|_| {
+        DECODE.with_borrow_mut(|d| {
+            let config = d.config.ok_or(CallError::NothingRead)?;
+            let mut session = d.session.take().ok_or(CallError::NothingRead)?;
+            let (helpers, parts) = (d.helpers, d.screen_parts);
+            let mut own = if helpers == 0 { d.screen.take() } else { None };
+            let picked = with_model(d, config, |model| {
+                let vocab = model.dims.vocab;
+                if !parts && helpers == 0 && own.is_none() {
+                    own = Some(decode::head_screen(model));
+                }
+                let screen = own.as_ref().and_then(Option::as_ref);
+                let mut candidates = |h: &[u32]| {
+                    if parts {
+                        Ok(decode::screen_asked(helped, vocab, helpers as usize, h))
+                    } else {
+                        decode::screen_candidates(screen, vocab, h)
+                    }
+                };
+                products_for(helpers, |p| {
+                    decode::pick_by(model, &mut session, token, &mut candidates, p)
+                })
+                .map_err(CallError::Decode)
+            });
+            if own.is_some() {
+                d.screen = own;
+            }
+            d.session = Some(session);
+            Ok(picked?.to_le_bytes().to_vec())
         })
     })
 }
@@ -1471,7 +1523,25 @@ fn helped(number: u32, given: &[u8], answer: &mut [u8]) -> bool {
 #[no_mangle]
 pub extern "C" fn decode_helpers(count: u32) -> u32 {
     answer(|_| {
-        DECODE.with_borrow_mut(|d| d.helpers = count);
+        DECODE.with_borrow_mut(|d| {
+            d.helpers = count;
+            if count == 0 {
+                d.screen_parts = false;
+            }
+        });
+        Ok(Vec::new())
+    })
+}
+
+/// Whether the helpers answer the head's screen in parts (EN-127): 1 when
+/// they are the page's CPU helpers, each holding the screen of its head
+/// rows; 0, the default, multiplies the head on them. `decode_helpers(0)`
+/// sets it back to 0.
+#[allow(unsafe_code, reason = "a module that exports nothing cannot be called")]
+#[no_mangle]
+pub extern "C" fn decode_screen_parts(on: u32) -> u32 {
+    answer(|_| {
+        DECODE.with_borrow_mut(|d| d.screen_parts = on != 0);
         Ok(Vec::new())
     })
 }
@@ -1690,6 +1760,7 @@ pub extern "C" fn decode_clear() -> u32 {
     answer(|_| {
         DECODE.with_borrow_mut(|d| {
             d.tensors.clear();
+            d.screen = None;
             d.config = None;
             d.session = None;
             d.saved.clear();

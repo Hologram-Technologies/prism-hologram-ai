@@ -1590,12 +1590,27 @@ pub fn pick_with(
         model,
         session,
         token,
-        &mut |h| match screen {
-            Some(screen) if screen.rows() == vocab => Ok(screen.candidates(h, SCHEME)?),
-            _ => Ok(None),
-        },
+        &mut |h| screen_candidates(screen, vocab, h),
         products,
     )
+}
+
+/// The rows `screen` cannot rule out for the row `h` the head reads, under
+/// the forward pass's scheme (EN-123): `None`, and every row is multiplied,
+/// with no screen, one of another head, or where it cannot say.
+///
+/// # Errors
+///
+/// [`DecodeError::Exact`] when `h` is refused.
+pub fn screen_candidates(
+    screen: Option<&HeadScreen>,
+    vocab: usize,
+    h: &[u32],
+) -> Result<Option<Vec<usize>>, DecodeError> {
+    match screen {
+        Some(screen) if screen.rows() == vocab => Ok(screen.candidates(h, SCHEME)?),
+        _ => Ok(None),
+    }
 }
 
 /// What gives [`pick_by`] the rows that may hold the largest logit, from the
@@ -1619,6 +1634,35 @@ pub fn screen_part(
     first: u32,
 ) -> Result<Option<ScreenPart>, DecodeError> {
     Ok(screen.part(input, SCHEME, first)?)
+}
+
+/// The rows that may hold the largest logit, asked of `helpers` helpers that
+/// hold a head of `vocab` rows in runs as [`Model::slice`] cuts them for
+/// `decode_slices` (EN-127): `ask` is the product ask, number, input and
+/// room, true when every helper answered. Helper `h`'s part lies at row
+/// `vocab * h / helpers` of the room; `None`, and every row is multiplied,
+/// where the ask fails or any part is missing.
+pub fn screen_asked(
+    mut ask: impl FnMut(u32, &[u8], &mut [u8]) -> bool,
+    vocab: usize,
+    helpers: usize,
+    input: &[u32],
+) -> Option<Vec<usize>> {
+    if helpers == 0 {
+        return None;
+    }
+    let given: Vec<u8> = input.iter().flat_map(|w| w.to_le_bytes()).collect();
+    let mut room = vec![0u8; 4 * vocab];
+    if !ask(SCREEN_NUMBER, &given, &mut room) {
+        return None;
+    }
+    let parts = (0..helpers)
+        .map(|h| {
+            room.get(4 * (vocab * h / helpers)..)
+                .and_then(ScreenPart::from_bytes)
+        })
+        .collect::<Option<Vec<ScreenPart>>>()?;
+    exact::screen_finish(&parts)
 }
 
 /// [`pick_with`], the rows that may hold the largest logit given by

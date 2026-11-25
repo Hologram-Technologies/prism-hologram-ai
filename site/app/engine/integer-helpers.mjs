@@ -74,6 +74,9 @@ export async function useHelpers(m, count, sizes) {
     return 0;
   });
   m.call("decode_helpers", count);
+  // Each helper screens its own head rows (EN-125), so a token is picked
+  // from their parts (EN-127); decode_helpers(0) stops it.
+  m.call("decode_screen_parts", 1);
   return () => {
     m.call("decode_helpers", 0);
     m.setProducts(null);

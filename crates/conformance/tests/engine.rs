@@ -13546,3 +13546,144 @@ fn engine_en_126() {
         );
     }
 }
+
+/// `EN-127`: The page picks a token without every logit: the module's decode_pick takes a token through the open model and answers only the greedy token, the one decode_step answers, by cpu-decode's pick_by; with helpers that answer screen parts, as decode_screen_parts says the page's CPU helpers do, the candidates are exact::screen_finish of their parts, with none the module's own HeadScreen of the head, cached until the model changes; where either cannot say, every row is multiplied. The page's integer engine asks decode_pick for every token whose logits nothing reads. Checked on GP-19's Qwen3 fixture: sixteen picks from one to four helpers' parts, as the module's slices_run writes them, and sixteen from the module's own decode_pick, are decode_step's greedy tokens, every helper pick screened; and the page's sources ask decode_pick and decode_screen_parts
+#[test]
+fn engine_en_127() {
+    use hologram_ai_cpu_decode as decode;
+    use hologram_ai_exact::ScreenPart;
+    let fixture = en_49_fixture("qwen3");
+    let (nodes, initializers) = en_49_graph(&fixture.graph);
+    let model =
+        decode::read(&nodes, &initializers, en_49_config(&fixture)).expect("the model reads");
+    let (expected, _) = en_49_run(&model, &fixture.prompt);
+    let (last, before) = fixture.prompt.split_last().expect("a prompt");
+    assert!(
+        decode::head_screen(&model).is_some(),
+        "the fixture's head is not screened, so nothing here would be tested"
+    );
+
+    // Helpers screening their own runs of the head, as the module's
+    // slices_run answers SCREEN_NUMBER (EN-125), asked through screen_asked.
+    let rows = model.dims.vocab;
+    for n in 1..=4usize {
+        let held: Vec<(usize, usize, hologram_ai_exact::HeadScreen)> = (0..n)
+            .map(|h| {
+                let (start, end) = (rows * h / n, rows * (h + 1) / n);
+                let bytes = model.slice(decode::Product::Head, start..end).to_bytes();
+                let screen = decode::Held::read(&bytes)
+                    .expect("a head slice")
+                    .screen()
+                    .expect("a head of halves is screened");
+                (start, end - start, screen)
+            })
+            .collect();
+        let mut screened = 0;
+        let ask = |number: u32, given: &[u8], room: &mut [u8]| {
+            assert_eq!(
+                number,
+                decode::SCREEN_NUMBER,
+                "screen_asked asks the screen"
+            );
+            let input: Vec<u32> = given
+                .chunks_exact(4)
+                .map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]))
+                .collect();
+            for (start, count, screen) in &held {
+                let part =
+                    decode::screen_part(screen, &input, *start as u32).expect("finite input");
+                let mut written = ScreenPart::to_bytes(part.as_ref());
+                if written.len() > 4 * count {
+                    written = ScreenPart::to_bytes(None);
+                }
+                room[4 * start..4 * start + written.len()].copy_from_slice(&written);
+            }
+            true
+        };
+        let mut ask = ask;
+        let mut session = decode::Session::new(&model);
+        for &id in before {
+            decode::advance_with(&model, &mut session, id, &mut decode::Whole)
+                .expect("a prompt id");
+        }
+        let mut next = *last;
+        let mut tokens = Vec::new();
+        for _ in 0..16 {
+            let mut candidates = |h: &[u32]| {
+                let rows = decode::screen_asked(&mut ask, model.dims.vocab, n, h);
+                screened += usize::from(rows.is_some());
+                Ok(rows)
+            };
+            next = decode::pick_by(
+                &model,
+                &mut session,
+                next,
+                &mut candidates,
+                &mut decode::Whole,
+            )
+            .expect("a pick");
+            tokens.push(next);
+        }
+        assert_eq!(tokens, expected, "{n} helpers' parts picked another token");
+        assert_eq!(
+            screened, 16,
+            "{n} helpers: a pick was not screened by their parts"
+        );
+    }
+    // A missing part, or a refused ask, multiplies every row.
+    assert_eq!(
+        decode::screen_asked(|_, _, _| false, rows, 2, &[0; 4]),
+        None
+    );
+    assert_eq!(
+        decode::screen_asked(
+            |_, _, room: &mut [u8]| {
+                room[..16].copy_from_slice(&ScreenPart::to_bytes(None));
+                true
+            },
+            rows,
+            1,
+            &[0; 4]
+        ),
+        None
+    );
+
+    // The module's own decode_pick with no helpers, against decode_step.
+    en_52_open(&fixture);
+    let said = |status: u32, name: &str| {
+        let answer = wasm::last_answer();
+        assert_eq!(status, 0, "{name}: {}", String::from_utf8_lossy(&answer));
+        answer
+    };
+    for &id in before {
+        said(wasm::decode_advance(id), "decode_advance");
+    }
+    let mut next = *last;
+    let mut picked = Vec::new();
+    for _ in 0..16 {
+        let answer = said(wasm::decode_pick(next), "decode_pick");
+        assert_eq!(answer.len(), 4, "decode_pick answers the token alone");
+        next = u32::from_le_bytes([answer[0], answer[1], answer[2], answer[3]]);
+        picked.push(next);
+    }
+    assert_eq!(
+        picked, expected,
+        "the module's decode_pick is not decode_step's token"
+    );
+    assert_eq!(wasm::decode_clear(), 0);
+
+    // The page asks decode_pick wherever nothing reads the logits, and its
+    // CPU helpers say they answer the screen's parts.
+    let engine =
+        std::fs::read_to_string(root().join("site/app/engine/integer.mjs")).expect("integer.mjs");
+    assert!(
+        engine.contains(r#"m.call(wantLogits ? "decode_step" : "decode_pick", token)"#),
+        "integer.mjs must pick by decode_pick when no logits are asked"
+    );
+    let helpers = std::fs::read_to_string(root().join("site/app/engine/integer-helpers.mjs"))
+        .expect("integer-helpers.mjs");
+    assert!(
+        helpers.contains(r#"m.call("decode_screen_parts", 1);"#),
+        "the page's CPU helpers must say they answer the screen's parts"
+    );
+}
