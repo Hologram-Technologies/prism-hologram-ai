@@ -57,7 +57,7 @@ jobs:
       # would reuse a module made from something else.
       - name: The module these exact inputs made, kept by an earlier run
         id: kept
-        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/engine-kept
           key: engine-twice-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml', 'Cargo.lock', 'crates/**', 'xtask/**', 'Justfile', 'prismpm.lock', 'app/src/Kernel/Seal.lex.tex') }}
