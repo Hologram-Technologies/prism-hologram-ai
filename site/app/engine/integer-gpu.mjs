@@ -212,6 +212,18 @@ async function open({ compiled, slices, shared, rowsAt, kernels, port }) {
   await place(slices);
 
   // One product: `number`, its input `length` bytes at CONTROL; its rows go at rowsAt.
+  // A layer's query, key and value read the same input, and so do its gate
+  // and up (products 7l to 7l + 2 and 7l + 4, 7l + 5). Asked for the first,
+  // the worker runs its siblings in the same submission and keeps their rows;
+  // a sibling asked next with the same input bytes is answered from them, so
+  // a layer waits on the device four times, not seven. Any other input is
+  // computed afresh.
+  const kept = new Map();
+  const siblingsOf = (number) => {
+    const first = number % 7 === 0 ? [number + 1, number + 2] : number % 7 === 4 ? [number + 1] : [];
+    return first.filter((n) => products.has(n) && products.get(n).columns === products.get(number).columns);
+  };
+  const sameInput = (input, length) => input.length === length && input.every((b, i) => b === bytes[CONTROL + i]);
   const answer = async (number, length) => {
     const p = products.get(number);
     if (!p) {
@@ -221,7 +233,14 @@ async function open({ compiled, slices, shared, rowsAt, kernels, port }) {
     }
     if (length !== 4 * p.columns) throw new Error(`product ${number}: ${length / 4} inputs, not ${p.columns}`);
     if (lost) throw new Error(lost);
-    device.queue.writeBuffer(p.shared.input, 0, bytes.slice(CONTROL, CONTROL + length));
+    const ready = kept.get(number);
+    kept.delete(number);
+    if (ready && sameInput(ready.input, length)) {
+      bytes.set(ready.rows, rowsAt);
+      return;
+    }
+    const input = bytes.slice(CONTROL, CONTROL + length);
+    device.queue.writeBuffer(p.shared.input, 0, input);
     const pass = (encoder, s) => {
       const compute = encoder.beginComputePass();
       compute.setPipeline(s.pipeline);
@@ -229,17 +248,26 @@ async function open({ compiled, slices, shared, rowsAt, kernels, port }) {
       compute.dispatchWorkgroups(s.workgroups);
       compute.end();
     };
-    p.parts.forEach((part, i) => {
-      const encoder = device.createCommandEncoder();
-      if (i === 0) pass(encoder, p.shared.quantise);
-      encoder.clearBuffer(part.registers);
-      for (const s of part.steps) pass(encoder, s);
-      encoder.copyBufferToBuffer(part.out, 0, p.read, 4 * part.at, 4 * part.rows);
-      device.queue.submit([encoder.finish()]);
+    const group = [number, ...siblingsOf(number)];
+    group.forEach((n, g) => {
+      const q = products.get(n);
+      q.parts.forEach((part, i) => {
+        const encoder = device.createCommandEncoder();
+        if (g === 0 && i === 0) pass(encoder, q.shared.quantise);
+        encoder.clearBuffer(part.registers);
+        for (const s of part.steps) pass(encoder, s);
+        encoder.copyBufferToBuffer(part.out, 0, q.read, 4 * part.at, 4 * part.rows);
+        device.queue.submit([encoder.finish()]);
+      });
     });
-    await p.read.mapAsync(GPUMapMode.READ).catch((error) => { throw new Error(lost ?? String(error?.message ?? error)); });
-    bytes.set(new Uint8Array(p.read.getMappedRange()), rowsAt);
-    p.read.unmap();
+    await Promise.all(group.map((n) => products.get(n).read.mapAsync(GPUMapMode.READ))).catch((error) => { throw new Error(lost ?? String(error?.message ?? error)); });
+    group.forEach((n, g) => {
+      const q = products.get(n);
+      const rows = new Uint8Array(q.read.getMappedRange());
+      if (g === 0) bytes.set(rows, rowsAt);
+      else kept.set(n, { input, rows: rows.slice() });
+      q.read.unmap();
+    });
     if (errors.length) throw new Error(`WebGPU: ${errors[0]}`);
   };
 
