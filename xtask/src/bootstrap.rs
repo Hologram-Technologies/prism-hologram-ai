@@ -64,6 +64,23 @@ fn content_matches(bytes: &[u8], expected: &str) -> bool {
     sha256(bytes) == expected
 }
 
+/// The SDK's `/tmp` is a fresh mode-0700 directory on the runner's disk,
+/// removed with the credentials when the step ends (template 8d3a83b). Its
+/// space is the disk the runner has, so no fixed size caps how large a model's
+/// build may grow, and no `/tmp` mount of another kind or size may stand in
+/// for it.
+fn private_scratch(bootstrap: &str) -> bool {
+    let lines: Vec<_> = bootstrap.lines().map(str::trim).collect();
+    let tmp_mounts: Vec<_> = lines
+        .iter()
+        .copied()
+        .filter(|line| line.starts_with("--tmpfs /tmp") || line.contains(":/tmp\""))
+        .collect();
+    lines.contains(&"scratch=$(mktemp -d)")
+        && lines.contains(&"trap 'rm -rf \"$docker_config\" \"$scratch\"' EXIT")
+        && tmp_mounts == [r#"--volume "$scratch:/tmp" \"#]
+}
+
 fn docker_credentials_are_confined(devcontainer: &str, bootstrap: &str) -> bool {
     let lines: Vec<_> = bootstrap.lines().map(str::trim).collect();
     let buildx_config: Vec<_> = lines
@@ -103,7 +120,7 @@ fn docker_credentials_are_confined(devcontainer: &str, bootstrap: &str) -> bool 
         && bootstrap.contains("--volume \"$docker_config:/tmp/prismpm-home/.docker:ro\"")
         && !bootstrap.contains("--volume \"$HOME/.docker:/tmp/prismpm-home/.docker:ro\"")
         && buildx_config == [r"--env BUILDX_CONFIG=/tmp/prismpm-buildx \"]
-        && bootstrap.contains("--tmpfs /tmp:rw,exec,nosuid,size=2g")
+        && private_scratch(bootstrap)
         && private_umask
 }
 
@@ -177,9 +194,13 @@ fn native_coverage_is_complete(bootstrap: &str) -> bool {
 /// but only on a pull request or a merge queue run, keyed by every proof
 /// input. What neither shape allows is a reuse the recipe decides on its own.
 fn proof_reuse_is_confined(bootstrap: &str, justfile: &str) -> bool {
-    const KEY: &str = "key: prism-proof-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('app/**', 'prismpm.lock', 'Justfile', 'rust-toolchain.toml') }}";
-    const EVENT: &str = r"--env PRISM_PROOF_EVENT=${{ github.event_name }} \";
-    const PATTERN: &str = "pull_request|merge_group)";
+    // Template 8d3a83b keys the proof by the SDK image digest and the Lean
+    // toolchain as well, and passes the event with its ref through the step's
+    // environment rather than splicing it into the script.
+    const KEY: &str = "key: prism-proof-${{ runner.os }}-${{ runner.arch }}-sdk-${{ steps.proof-inputs.outputs.sdk }}-lean-${{ steps.proof-inputs.outputs.lean }}-${{ hashFiles('app/**', '!app/specs/**', 'prismpm.lock', 'Justfile', 'rust-toolchain.toml') }}";
+    const ENV: &str = "PRISM_PROOF_EVENT: ${{ github.event_name }}:${{ github.ref }}";
+    const EVENT: &str = r"--env PRISM_PROOF_EVENT \";
+    const PATTERN: &str = "pull_request:*|merge_group:*)";
     let lines: Vec<_> = bootstrap.lines().map(str::trim).collect();
     let keys: Vec<_> = lines
         .iter()
@@ -212,7 +233,7 @@ fn proof_reuse_is_confined(bootstrap: &str, justfile: &str) -> bool {
         .collect();
     // The workflow's side is fixed either way: one cache keyed by every proof
     // input, one event passed in, one path cached.
-    let confined = keys == [KEY] && events == [EVENT] && lines.contains(&"path: .prism-proof");
+    let confined = keys == [KEY] && events == [ENV, EVENT] && lines.contains(&"path: .prism-proof");
     // And the recipe builds and verifies the holo, however it got there.
     let verifies = recipe.contains(&"prismpm --project app verify | tee .prism-proof.log");
     if uses.is_empty() {
@@ -786,8 +807,8 @@ mod tests {
         let bootstrap = include_str!("../../.github/workflows/bootstrap.yml");
         let justfile = include_str!("../../Justfile");
         assert!(proof_reuse_is_confined(bootstrap, justfile));
-        let key = "hashFiles('app/**', 'prismpm.lock', 'Justfile', 'rust-toolchain.toml')";
-        let event = "            --env PRISM_PROOF_EVENT=${{ github.event_name }} \\\n";
+        let key = "hashFiles('app/**', '!app/specs/**', 'prismpm.lock', 'Justfile', 'rust-toolchain.toml')";
+        let event = "            --env PRISM_PROOF_EVENT \\\n";
         assert!(bootstrap.contains(key) && bootstrap.contains(event));
         let plants = [
             // The recipe stops proving altogether.
@@ -800,7 +821,7 @@ mod tests {
                 bootstrap.to_string(),
                 justfile.replace(
                     "    prismpm --project app verify | tee",
-                    "    [[ $PRISM_PROOF_EVENT == pull_request ]] && exit 0\n    prismpm --project app verify | tee",
+                    "    [[ $PRISM_PROOF_EVENT == pull_request:* ]] && exit 0\n    prismpm --project app verify | tee",
                 ),
             ),
             // Or a shortcut on something else entirely, which the event rule
@@ -814,12 +835,12 @@ mod tests {
             ),
             // The cache key forgets the recipe, so a weakened recipe keeps an old proof.
             (
-                bootstrap.replace(key, "hashFiles('app/**', 'prismpm.lock', 'rust-toolchain.toml')"),
+                bootstrap.replace(key, "hashFiles('app/**', '!app/specs/**', 'prismpm.lock', 'rust-toolchain.toml')"),
                 justfile.to_string(),
             ),
             // The cache key forgets the application, so a changed model reuses an old proof.
             (
-                bootstrap.replace(key, "hashFiles('prismpm.lock', 'Justfile', 'rust-toolchain.toml')"),
+                bootstrap.replace(key, "hashFiles('!app/specs/**', 'prismpm.lock', 'Justfile', 'rust-toolchain.toml')"),
                 justfile.to_string(),
             ),
             // The event never reaches the recipe, so a reuse added later could
@@ -1084,7 +1105,9 @@ mod tests {
         }"#;
         let bootstrap = r#"--volume "$docker_config:/tmp/prismpm-home/.docker:ro"
 --env BUILDX_CONFIG=/tmp/prismpm-buildx \
---tmpfs /tmp:rw,exec,nosuid,size=2g
+scratch=$(mktemp -d)
+trap 'rm -rf "$docker_config" "$scratch"' EXIT
+--volume "$scratch:/tmp" \
 "$image" bash -c '
 umask 077
 docker buildx version
@@ -1133,7 +1156,11 @@ docker buildx version
                 "--env BUILDX_CONFIG=/tmp/prismpm-buildx",
                 "--env BUILDX_CONFIG=/tmp/prismpm-home/buildx",
             ),
-            bootstrap.replace("--tmpfs /tmp:rw,exec,nosuid,size=2g", ""),
+            bootstrap.replace("--volume \"$scratch:/tmp\" \\", ""),
+            bootstrap.replace(
+                "--volume \"$scratch:/tmp\" \\",
+                "--tmpfs /tmp:rw,exec,nosuid,size=2g",
+            ),
             bootstrap.replace("umask 077", "umask 022"),
             format!("{bootstrap}\n--env BUILDX_CONFIG=/tmp/other \\\n"),
         ] {
